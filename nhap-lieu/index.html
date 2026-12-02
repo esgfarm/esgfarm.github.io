@@ -564,12 +564,25 @@ function wantLogsFrom(){
   Object.values(S.ponds).forEach(p => { const c = p.cycleId && S.cycles[p.cycleId]; if (c && cStart(c) < from) from = cStart(c); });
   return from;
 }
+/* Nhật ký cũ của 1 ao (trước mốc đang tải, vd vụ đã thu hoạch) – tải khi mở ao để xem / nhập bổ sung, tránh lưu đè số liệu chưa hiện */
+async function ensurePondLogs(p, force){
+  S.oldLoaded = S.oldLoaded || {}; S.oldLogs = S.oldLogs || {};
+  if (!force && S.oldLoaded[p]) return; S.oldLoaded[p] = "loading";
+  try {
+    const snap = await getDocs(query(collection(db,"logs"), where("pond", "==", p)));
+    Object.keys(S.oldLogs).filter(k => k.startsWith(p + "_")).forEach(k => delete S.oldLogs[k]);
+    snap.forEach(d => { const x = d.data(); if (!logsFrom || x.date < logsFrom) { S.oldLogs[d.id] = x; S.logs[d.id] = x; } });
+    S.oldLoaded[p] = true;
+  } catch (e) { console.warn(e); S.oldLoaded[p] = "err"; }
+  render();
+}
+const lastDoneCycle = p => Object.values(S.cycles).filter(c => c.pond === p && c.status === "done").sort((a, b) => (b.endDate || "").localeCompare(a.endDate || ""))[0];
 function syncLogs(){
   const f = wantLogsFrom(); if (logsFrom && f >= logsFrom) return;
   if (logsUnsub) logsUnsub(); else unsubs.push(() => { if (logsUnsub) logsUnsub(); logsUnsub = null; logsFrom = null; });
   logsFrom = f;
   S.logsReady = false;
-  logsUnsub = onSnapshot(query(collection(db,"logs"), where("date", ">=", f)), { includeMetadataChanges:true }, s => { S.logs = {}; s.forEach(d => S.logs[d.id] = d.data()); if (!s.metadata.fromCache) S.logsReady = true; render(); },
+  logsUnsub = onSnapshot(query(collection(db,"logs"), where("date", ">=", f)), { includeMetadataChanges:true }, s => { S.logs = Object.assign({}, S.oldLogs || {}); s.forEach(d => S.logs[d.id] = d.data()); if (!s.metadata.fromCache) S.logsReady = true; render(); },
     e => { console.warn(e); if (e.code === "permission-denied") { S.err = "Không có quyền đọc nhật ký ao."; render(); } });
 }
 function startData(){
@@ -1310,6 +1323,7 @@ function trRow(it, q){ return `<div class="row trow"><select name="titem">${item
 
 function vPondForm(p){
   const cy = activeCycle(p), edit = can.pond(p);
+  if ((!cy || (logsFrom && UI.date < logsFrom)) && !(S.oldLoaded && S.oldLoaded[p])) setTimeout(() => ensurePondLogs(p), 0);
   const log = S.logs[p + "_" + UI.date] || {};
   const feeds = (log.feeds && log.feeds.length) ? log.feeds : [{}];
   const treats = (log.treats && log.treats.length) ? log.treats : [{}];
@@ -1323,7 +1337,13 @@ function vPondForm(p){
   ${UI.ptab !== "form" ? vPondInfo(p, cy, hist) : `
   ${!edit ? `<div class="banner">Anh/chị chỉ được xem ao này.</div>` : ""}
   ${(() => { const m = missingDays(p); return m.length ? `<div class="banner">Ao này còn thiếu lượng ăn: ${m.map(d => `<a href="#" data-day="${d}">${shortDate(d)}</a>`).join(", ")} <span class="small">(bấm vào ngày để nhập)</span></div>` : ""; })()}
-  ${!cy && edit ? `<div class="banner">Ao chưa bắt đầu vụ. Vẫn nhập được, nhưng nên nhờ Kỹ thuật “Bắt đầu vụ” trước.</div>` : ""}
+  ${(() => { // Ao đã thu hoạch: nhắc các ngày còn thiếu lượng ăn của vụ vừa kết thúc
+    if (cy) return ""; const lc = lastDoneCycle(p);
+    if (!lc) return edit ? `<div class="banner">Ao chưa bắt đầu vụ. Vẫn nhập được, nhưng nên nhờ Kỹ thuật “Bắt đầu vụ” trước.</div>` : "";
+    if (S.oldLoaded && S.oldLoaded[p] !== true) return `<div class="banner">Đang tải số liệu vụ trước của ao ${esc(p)}…</div>`;
+    const miss = []; for (let d = cStart(lc); d < (lc.endDate || today()); d = addDays(d, 1)) if (!fedDay(p, d)) miss.push(d);
+    return `<div class="banner">Vụ trước của ao ${esc(p)}: thả ${vnDate(lc.stockDate)}${lc.startDate ? ` (nhận san ${vnDate(lc.startDate)})` : ""} → kết thúc ${vnDate(lc.endDate)}. ${edit ? "Chọn ngày trong khoảng này để nhập bổ sung, số liệu tự tính vào vụ đó." : ""}
+      ${miss.length ? `<br>Còn thiếu lượng ăn ${miss.length} ngày: ${miss.slice(0, 40).map(d => `<a href="#" data-day="${d}">${shortDate(d)}</a>`).join(", ")}${miss.length > 40 ? "…" : ""}` : "<br>Vụ này đã đủ lượng ăn các ngày."}</div>`; })()}
   <div class="panel">
     <div class="f2"><div><label>Ngày</label><input type="date" id="ldate" value="${UI.date}" max="${today()}"></div></div>
     ${log.by ? `<p class="small mut">Đã có số liệu ngày này (người nhập: ${esc(userName(log.by))}). Sửa rồi bấm Lưu để cập nhật.</p>` : ""}
@@ -1342,7 +1362,7 @@ function vPondForm(p){
     <div class="f2">${WATER.filter(f => f.k !== "abw").map(f => `<div><label>${f.n}</label><input name="w_${f.k}" inputmode="decimal" value="${w[f.k] ?? ""}" ${ro}></div>`).join("")}</div>
     <h3>Ghi chú</h3>
     <textarea id="lnote" placeholder="Tình trạng tôm, bổ sung vitamin C, tỏi…" ${ro}>${esc(log.note || "")}</textarea>
-    ${edit ? `<div class="acts"><button class="btn p" data-save-log>Lưu số liệu</button>${log.date && can.cycle() ? `<button class="btn d" data-del-log>Xoá số liệu ngày này</button>` : ""}</div>
+    ${edit && logsFrom && UI.date < logsFrom && (!S.oldLoaded || S.oldLoaded[p] !== true) ? `<div class="banner">Đang tải số liệu cũ của ngày này, chờ vài giây rồi nhập để không ghi đè số đã có…</div>` : edit ? `<div class="acts"><button class="btn p" data-save-log>Lưu số liệu</button>${log.date && can.cycle() ? `<button class="btn d" data-del-log>Xoá số liệu ngày này</button>` : ""}</div>
     <p class="small mut">Lưu xong, kho tự trừ lượng thức ăn và sản phẩm xử lý đã chọn.${log.date ? (can.cycle() ? " Nhập nhầm ngày thì bấm “Xoá số liệu ngày này” (kho được cộng trả lại), rồi nhập lại vào đúng ngày." : " Nhập nhầm ngày thì báo Quản lý / Kỹ thuật xoá giúp, rồi nhập lại vào đúng ngày.") : ""}</p>` : ""}
   </div>
   <h3>14 lần nhập gần nhất</h3>
@@ -1440,6 +1460,7 @@ async function delLog(btn){
     b.delete(ref);
     Object.entries(back).forEach(([it, v]) => { if (Math.abs(v) > 1e-9 && S.items[it] && !S.items[it].noStock) b.update(doc(db,"stockItems",it), { qty: increment(v) }); });
     await b.commit();
+    if (logsFrom && d < logsFrom) { delete S.logs[p + "_" + d]; if (S.oldLogs) delete S.oldLogs[p + "_" + d]; }
     toast(`Đã xoá số liệu ao ${p} ngày ${vnDate(d)}.`); rerender();
   } catch (e) { console.error(e); toast(e.code === "permission-denied" ? "Chỉ Quản lý / Kỹ thuật được xoá số liệu." : "Không xoá được, kiểm tra mạng rồi thử lại."); }
   finally { btn.disabled = false; }
@@ -1479,6 +1500,7 @@ async function saveLog(btn){
     await b.commit();
     const al = waterAlerts(water);
     toast(al.length ? `Đã lưu. ⚠ Cảnh báo: ${al.join(", ")}` : "Đã lưu số liệu ao " + p);
+    if (logsFrom && d < logsFrom) ensurePondLogs(p, true); // ngày cũ ngoài phạm vi theo dõi trực tiếp: tải lại để hiện số vừa lưu
     rerender();
   } catch (e) { console.error(e); toast(e.code === "permission-denied" ? "Không có quyền nhập cho ao này." : "Lưu không được, kiểm tra mạng rồi thử lại."); }
   finally { btn.disabled = false; }
