@@ -1995,7 +1995,7 @@ function vQl(){
     <div style="grid-column:1/-1"><label>Thay cho tài khoản Gmail cũ (nếu có)</label><select id="arepl"><option value="">– Không –</option>${users.filter(([e,u]) => u.active !== false && !e.endsWith("@" + USER_DOMAIN)).map(([e,u]) => `<option value="${esc(e)}">${esc(u.name || e)} · ${esc(e)}</option>`).join("")}</select></div></div>
     <p class="small mut">Chọn “Thay cho tài khoản Gmail cũ” thì các ao người đó phụ trách sẽ chuyển sang tài khoản mới, Gmail cũ bị khoá. Số liệu đã nhập vẫn giữ nguyên.</p>
     <div class="acts"><button class="btn p" data-acreate>Tạo tài khoản</button></div>
-    ${UI.newAcc ? `<div class="newacc">✓ Đã tạo tài khoản cho <b>${esc(UI.newAcc.name)}</b><br>Tên đăng nhập: <code>${esc(UI.newAcc.un)}</code> &nbsp; Mật khẩu: <code>${esc(UI.newAcc.pw)}</code>${UI.newAcc.moved.length ? `<br>Đã chuyển ao ${esc(UI.newAcc.moved.join(", "))} sang tài khoản mới.` : ""}<br><span class="small mut">Nhân viên đăng nhập xong nên bấm “Đổi mật khẩu” ở góc trên để đặt mật khẩu riêng.</span></div>` : ""}</div>
+    ${UI.newAcc ? `<div class="newacc">✓ ${UI.newAcc.reset ? "Đã cấp lại mật khẩu cho" : "Đã tạo tài khoản cho"} <b>${esc(UI.newAcc.name)}</b><br>Tên đăng nhập: <code>${esc(UI.newAcc.un)}</code> &nbsp; Mật khẩu: <code>${esc(UI.newAcc.pw)}</code>${UI.newAcc.moved.length ? `<br>Đã chuyển ao ${esc(UI.newAcc.moved.join(", "))} sang tài khoản mới.` : ""}<br><span class="small mut">Nhân viên đăng nhập xong nên bấm “Đổi mật khẩu” ở góc trên để đặt mật khẩu riêng.</span></div>` : ""}</div>
   <div class="panel"><h3 style="margin-top:0">Thêm nhân viên dùng Gmail</h3>
     <div class="f2"><div><label>Gmail</label><input id="uemail" type="email" placeholder="ten@gmail.com"></div>
     <div><label>Họ tên</label><input id="uname"></div>
@@ -2006,7 +2006,7 @@ function vQl(){
   ${users.map(([e,u])=>`<tr><td>${esc(u.name||"")}</td><td class="small">${e.endsWith("@" + USER_DOMAIN) ? `<b>${esc(loginName(e))}</b> <span class="mut">(tên + mật khẩu)</span>` : esc(e)}</td>
     <td><select data-urole="${esc(e)}">${Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${k===u.role?"selected":""}>${v}</option>`).join("")}</select></td>
     <td>${u.active===false?`<span class="chip r">Đã khoá</span>`:`<span class="chip g">Hoạt động</span>`}</td>
-    <td style="white-space:nowrap"><button class="btn s ${u.active===false?"":"d"}" data-ulock="${esc(e)}">${u.active===false?"Mở khoá":"Khoá"}</button> ${e.toLowerCase() !== OWNER_EMAIL && e !== S.email ? `<button class="btn s d" data-udel="${esc(e)}" title="Xoá khỏi danh sách">Xoá</button>` : ""}</td></tr>`).join("")}</table></div>` : `<p class="mut">Chưa có nhân viên.</p>`}
+    <td style="white-space:nowrap">${e.endsWith("@" + USER_DOMAIN) && e !== S.email ? `<button class="btn s" data-upw="${esc(e)}" title="Nhân viên quên mật khẩu">Cấp lại mật khẩu</button> ` : ""}<button class="btn s ${u.active===false?"":"d"}" data-ulock="${esc(e)}">${u.active===false?"Mở khoá":"Khoá"}</button> ${e.toLowerCase() !== OWNER_EMAIL && e !== S.email ? `<button class="btn s d" data-udel="${esc(e)}" title="Xoá khỏi danh sách">Xoá</button>` : ""}</td></tr>`).join("")}</table></div>` : `<p class="mut">Chưa có nhân viên.</p>`}
   ${usersAll.length > users.length ? `<p class="small mut">Đã xoá ${usersAll.length - users.length} tài khoản khỏi danh sách. Số liệu họ đã nhập vẫn giữ nguyên tên người nhập.</p>` : ""}
   <div class="panel"><h3 style="margin-top:0">Sao lưu</h3>
     <p class="small mut">Tải toàn bộ số liệu (nhật ký ao, kho, thu–chi, vụ nuôi, thu hoạch) về máy dạng Excel.</p>
@@ -2170,6 +2170,25 @@ document.addEventListener("click", async e => {
     if (!name) return toast("Chưa nhập họ tên.");
     try { await setDoc(doc(db,"users",em), { name, role:$("#urole").value, active:true, deleted:false }, { merge:true }); toast("Đã cấp quyền cho " + name); rerender(); }
     catch (er) { console.error(er); toast("Không lưu được."); }
+    return;
+  }
+  /* Cấp lại mật khẩu cho tài khoản tên + mật khẩu (nhân viên quên mật khẩu).
+     Web không tự đổi được mật khẩu người khác (cần máy chủ riêng), nên: Quản lý xoá tài khoản đăng nhập cũ trong Firebase
+     (Authentication → Users), rồi bấm nút này để tạo lại đúng tên đăng nhập với mật khẩu mới. Hồ sơ, ao phụ trách và số liệu giữ nguyên. */
+  const up = e.target.closest("[data-upw]");
+  if (up) {
+    const em = up.dataset.upw, un = loginName(em);
+    const pw = (prompt(`Mật khẩu mới cho "${un}" (ít nhất 6 ký tự):\n\nLưu ý: phải xoá tài khoản đăng nhập "${em}" trong Firebase → Authentication → Users trước.`) || "").trim();
+    if (!pw) return; if (pw.length < 6) return toast("Mật khẩu cần ít nhất 6 ký tự.");
+    up.disabled = true;
+    try {
+      const A2 = makerAuth(); await createUserWithEmailAndPassword(A2, em, pw); await signOut(A2);
+      if (S.users[em] && S.users[em].active === false && confirm(`Tài khoản ${un} đang bị khoá. Mở khoá luôn?`)) await updateDoc(doc(db,"users",em), { active:true });
+      UI.newAcc = { un, pw, name:(S.users[em] || {}).name || un, moved:[], reset:true }; rerender();
+      toast(`Đã cấp lại mật khẩu cho ${un}.`);
+    } catch (er) { console.error(er);
+      toast(er.code === "auth/email-already-in-use" ? `Tài khoản đăng nhập cũ của "${un}" vẫn còn. Vào Firebase → Authentication → Users, xoá dòng ${em} rồi bấm lại.` : er.code === "auth/weak-password" ? "Mật khẩu quá yếu, chọn mật khẩu dài hơn." : "Không cấp lại được, kiểm tra mạng rồi thử lại.");
+    } finally { up.disabled = false; }
     return;
   }
   const ud = e.target.closest("[data-udel]");
