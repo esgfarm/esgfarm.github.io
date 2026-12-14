@@ -1598,7 +1598,7 @@ function vPondInfo(p, cy, hist){
     ${k("#0a8a93", "vu", "Ngày nuôi (DOC)", daysBetween(cy.stockDate, t), `Thả ${vnDate(cy.stockDate)} · ${fmt(cy.stockCount)} con`)}
     ${k("#7a55c9", "scale", "Trọng lượng bình quân", st.a1 ? fmt(st.a1.water.abw) + " g" : "–", st.a1 ? `Cân ${shortDate(st.a1.date)} · ${st.size ? Math.round(st.size) + " con/kg" : ""}${st.adg != null ? " · tăng " + fmt(Math.round(st.adg * 100) / 100) + " g/ngày" : ""}` : "Chưa có số cân")}
     ${k("#2a9d5c", "feed", "Thức ăn tích lũy", tons(st.feedCum), feedPts.length ? `Gần nhất ${fmt(feedPts.at(-1).v)} kg (${shortDate(feedPts.at(-1).d)})` : "")}
-    ${k("#2a78d6", "ao", "Sinh khối ước tính", st.bio ? rng({ lo:st.bio.lo, hi:st.bio.hi }) + " kg" : "–", st.recv ? `Nhận san ${fmt(st.recvKg)} kg, trừ ${TRANSFER_LOSS * 100}% hao khi san + tôm hao đã ghi` : `Tỷ lệ sống ${SURV_LO * 100}–${SURV_HI * 100}%`)}
+    ${k("#2a78d6", "ao", "Sinh khối ước tính", st.bio ? rng({ lo:st.bio.lo, hi:st.bio.hi }) + " kg" : "–", st.recv ? "" : `Tỷ lệ sống ${SURV_LO * 100}–${SURV_HI * 100}%`)}
     ${k("#e07a1f", "gauge", "FCR ước tính", st.fcr ? rng(st.fcr, 2) : "–", st.recv ? "Từ ngày nhận san đến lần cân gần nhất" + (st.hKg ? ` · đã thu/san ${fmt(st.hKg)} kg` : "") : st.hKg ? `Đã thu/san ${fmt(st.hKg)} kg` : "")}
     ${fin ? k("#c47f00", "coin", "Giá trị tôm ước tính", st.val ? rng({ lo:st.val.lo / 1e6, hi:st.val.hi / 1e6 }) + " tr" : "–", st.price ? `Giá ${nf0.format(Math.round(st.price))} đ/kg` : "Chưa có giá cho size này") : ""}
     ${dead ? k("#d93b24", "down", "Tôm hao ghi nhận", "~" + fmt(dead) + " con", fmt(deadKg) + " kg trong vụ") : ""}
