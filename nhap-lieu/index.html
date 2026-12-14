@@ -168,6 +168,8 @@ nav.tabs button{display:flex;gap:6px;align-items:center}
 table.ov tr:nth-child(even) td{background:#f8fcfb}
 table.ov tr.al td{background:#fff3f0}
 table.ov tr.al td:first-child{box-shadow:inset 4px 0 0 var(--bad)}
+.ksub{display:flex;gap:6px;overflow-x:auto;margin:0 0 12px;padding-bottom:2px}.ksub button{flex:none;border:1px solid var(--line);background:var(--sf);border-radius:99px;padding:7px 14px;font:inherit;font-weight:600;font-size:14px;color:var(--mut);cursor:pointer;display:inline-flex;align-items:center;gap:6px}.ksub button.on{background:var(--ac);border-color:var(--ac);color:#fff}
+.kb{font-style:normal;font-size:11px;font-weight:700;min-width:18px;height:18px;line-height:18px;border-radius:9px;text-align:center;padding:0 5px;color:#fff}.kb.r{background:var(--bad)}.kb.y{background:var(--warn)}
 .kseg{margin:4px 0 14px}.ksum{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
 .kgrp{background:var(--sf);border:1px solid var(--line);border-radius:12px;padding:6px 14px 8px;margin-bottom:12px}.kgrp h3{margin:8px 0 4px;font-size:15px}.kgrp summary{cursor:pointer;padding:8px 0}
 .krow{display:grid;grid-template-columns:1fr auto 118px;align-items:center;gap:10px;padding:9px 0 9px 10px;border-top:1px solid var(--line);border-left:4px solid transparent}
@@ -1253,6 +1255,7 @@ document.addEventListener("keydown", e => { // Enter: xuống ô cùng cột ở
 document.addEventListener("click", e => {
   const t = e.target.closest("[data-qtab]"); if (t) { UI.qTab = t.dataset.qtab; rerender(); return; }
   const kt = e.target.closest("[data-ktab]"); if (kt) { UI.khoTab = kt.dataset.ktab; rerender(); return; }
+  const kg = e.target.closest("[data-kgrp]"); if (kg) { UI.khoGrp = kg.dataset.kgrp; rerender(); return; }
   const qf = e.target.closest("[data-qf],[data-qz],[data-qpick],[data-qmiss]");
   if (qf) {
     if (UI.dirty && !confirm("Có số liệu đang nhập dở chưa lưu. Đổi bộ lọc sẽ mất số đó. Tiếp tục?")) return;
@@ -2039,10 +2042,18 @@ function vKho(){
     const stock = items.filter(([, v]) => !v.noStock), nos = items.filter(([, v]) => v.noStock);
     const nNeg = stock.filter(([, v]) => st(v)[0] === "r").length, nLow = stock.filter(([, v]) => st(v)[0] === "y").length;
     const row = ([id, v]) => { const [c, t] = st(v); return `<div class="krow k-${c || "z"}"><div class="kn">${esc(v.name)}${v.price ? `<small>Giá gần nhất ${money(v.price)}</small>` : ""}</div><div class="kq"><b>${fmt(Math.round((v.qty || 0) * 10) / 10 || 0)}</b> <span>${esc(v.unit || "")}</span></div><span class="chip ${c}">${t}</span></div>`; };
-    const groups = Object.keys(GROUPS).concat([""]).map(g => [g, stock.filter(([, v]) => (v.group || "") === g || (!g && !GROUPS[v.group]))]).filter(([, l]) => l.length);
+    const gOf = v => GROUPS[v.group] ? v.group : "khac";
+    // Hàng hết (0) dồn xuống cuối nhóm
+    const ord = l => l.slice().sort((a, b) => (st(a[1])[0] === "" ? 1 : 0) - (st(b[1])[0] === "" ? 1 : 0));
+    const groups = Object.keys(GROUPS).map(g => [g, ord(stock.filter(([, v]) => gOf(v) === g))]).filter(([, l]) => l.length);
+    const gk = UI.khoGrp && (UI.khoGrp === "all" || groups.some(([g]) => g === UI.khoGrp)) ? UI.khoGrp : (groups.some(([g]) => g === "thuc_an") ? "thuc_an" : "all");
+    const badge = l => { const r = l.filter(([, v]) => st(v)[0] === "r").length, y = l.filter(([, v]) => st(v)[0] === "y").length; return (r ? `<i class="kb r">${r}</i>` : "") + (y ? `<i class="kb y">${y}</i>` : ""); };
+    const sub = `<div class="ksub">${groups.map(([g, l]) => `<button data-kgrp="${g}" class="${g === gk ? "on" : ""}">${GROUPS[g]}${badge(l)}</button>`).join("")}<button data-kgrp="all" class="${gk === "all" ? "on" : ""}">Tất cả${badge(stock)}</button></div>`;
+    const shown = gk === "all" ? groups : groups.filter(([g]) => g === gk);
     return head + `<div class="ksum">${nNeg ? `<span class="chip r">${nNeg} hàng bị âm</span>` : ""}${nLow ? `<span class="chip y">${nLow} thức ăn sắp hết (dưới ${LOW_FEED_KG} kg)</span>` : ""}${!nNeg && !nLow ? `<span class="chip g">Không có hàng âm / sắp hết</span>` : ""}</div>
-    ${groups.map(([g, l]) => `<section class="kgrp"><h3>${GROUPS[g] || "Khác"} <span class="mut small">${l.length} mặt hàng</span></h3>${l.map(row).join("")}</section>`).join("")}
-    ${nos.length ? `<details class="kgrp"><summary><b>Không lưu kho</b> <span class="mut small">(sản xuất tại trại, dùng trong ngày · ${nos.length} mặt hàng)</span></summary>${nos.map(([, v]) => `<div class="krow k-z"><div class="kn">${esc(v.name)}</div><div class="kq"><span>${esc(v.unit || "")}</span></div><span class="chip">Không trừ tồn</span></div>`).join("")}</details>` : ""}
+    ${sub}
+    ${shown.map(([g, l]) => `<section class="kgrp"><h3>${GROUPS[g]} <span class="mut small">${l.length} mặt hàng</span></h3>${l.map(row).join("")}</section>`).join("")}
+    ${nos.length && gk === "all" ? `<details class="kgrp"><summary><b>Không lưu kho</b> <span class="mut small">(sản xuất tại trại, dùng trong ngày · ${nos.length} mặt hàng)</span></summary>${nos.map(([, v]) => `<div class="krow k-z"><div class="kn">${esc(v.name)}</div><div class="kq"><span>${esc(v.unit || "")}</span></div><span class="chip">Không trừ tồn</span></div>`).join("")}</details>` : ""}
     <p class="small mut">Tồn kho tự trừ khi người phụ trách ao lưu lượng ăn / xử lý.</p>`;
   }
   if (cur === "nx") return head + `
