@@ -168,6 +168,13 @@ nav.tabs button{display:flex;gap:6px;align-items:center}
 table.ov tr:nth-child(even) td{background:#f8fcfb}
 table.ov tr.al td{background:#fff3f0}
 table.ov tr.al td:first-child{box-shadow:inset 4px 0 0 var(--bad)}
+.kseg{margin:4px 0 14px}.ksum{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.kgrp{background:var(--sf);border:1px solid var(--line);border-radius:12px;padding:6px 14px 8px;margin-bottom:12px}.kgrp h3{margin:8px 0 4px;font-size:15px}.kgrp summary{cursor:pointer;padding:8px 0}
+.krow{display:grid;grid-template-columns:1fr auto 118px;align-items:center;gap:10px;padding:9px 0 9px 10px;border-top:1px solid var(--line);border-left:4px solid transparent}
+.krow:first-of-type{border-top:0}.krow .kn small{display:block;color:var(--mut);font-size:12px}.krow .kq{text-align:right;white-space:nowrap}.krow .kq b{font-size:17px}.krow .kq span{color:var(--mut);font-size:13px}.krow .chip{justify-self:start}
+.krow.k-r{border-left-color:var(--bad)}.krow.k-r .kq b{color:var(--bad)}.krow.k-y{border-left-color:var(--warn)}.krow.k-y .kq b{color:var(--warn)}.krow.k-g{border-left-color:var(--ok)}.krow.k-z .kq b{color:var(--mut)}
+.kpv td,.kpv th{white-space:nowrap}
+@media (max-width:560px){.krow{grid-template-columns:1fr auto;row-gap:4px}.krow .chip{grid-column:1/-1}}
 .chip.rr{background:var(--bad);color:#fff}
 .ptabs{display:flex;gap:6px;margin:12px 0 14px;border-bottom:2px solid var(--line)}
 .ptabs button{border:0;background:none;font:inherit;font-weight:700;color:var(--mut);padding:10px 14px;cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-2px}
@@ -1245,6 +1252,7 @@ document.addEventListener("keydown", e => { // Enter: xuống ô cùng cột ở
 });
 document.addEventListener("click", e => {
   const t = e.target.closest("[data-qtab]"); if (t) { UI.qTab = t.dataset.qtab; rerender(); return; }
+  const kt = e.target.closest("[data-ktab]"); if (kt) { UI.khoTab = kt.dataset.ktab; rerender(); return; }
   const qf = e.target.closest("[data-qf],[data-qz],[data-qpick],[data-qmiss]");
   if (qf) {
     if (UI.dirty && !confirm("Có số liệu đang nhập dở chưa lưu. Đổi bộ lọc sẽ mất số đó. Tiếp tục?")) return;
@@ -2018,21 +2026,26 @@ document.addEventListener("click", async e => {
 /* ===== Kho ===== */
 function vKho(){
   const edit = can.kho();
-  const items = Object.entries(S.items).sort((a,b) => (a[1].group||"").localeCompare(b[1].group||"") || a[1].name.localeCompare(b[1].name,"vi"));
-  const from = addDays(today(), -6);
-  const used = {};
-  Object.values(S.logs).filter(l => l.date >= from).forEach(l => {
-    (l.feeds||[]).forEach(f => { (used[l.date] ||= {}); used[l.date][f.item] = (used[l.date][f.item]||0) + (f.kg||0); });
-    (l.treats||[]).forEach(t => { (used[l.date] ||= {}); used[l.date][t.item] = (used[l.date][t.item]||0) + (t.qty||0); });
-  });
-  const usedDates = Object.keys(used).sort().reverse();
+  const tab = UI.khoTab || "ton";
+  const items = Object.entries(S.items).sort((a,b) => a[1].name.localeCompare(b[1].name,"vi"));
   const MV = { in:"Nhập kho", out:"Xuất kho", adj:"Kiểm kê" };
-  return `<h2>Kho</h2>
-  ${!items.length ? `<div class="banner">Chưa có danh mục hàng trong kho.${can.admin() ? " Vào tab Quản lý bấm “Tạo danh mục thức ăn mặc định”, hoặc thêm hàng bên dưới." : ""}</div>` : ""}
-  <div class="tw"><table><tr><th>Hàng</th><th>Nhóm</th><th class="r">Tồn</th><th>ĐVT</th><th class="r">Giá nhập gần nhất</th></tr>
-  ${items.map(([id,v]) => { const low = !v.noStock && v.group==="thuc_an" && (v.qty||0) < LOW_FEED_KG; return `<tr><td>${esc(v.name)}</td><td class="small">${GROUPS[v.group]||"–"}</td>
-    <td class="r num ${!v.noStock&&(low||(v.qty||0)<0)?"bad":""}">${v.noStock ? `<span class="small mut">Không lưu kho · dùng trong ngày</span>` : `<b>${fmt(v.qty||0)}</b>${low?" ⚠":""}`}</td><td>${esc(v.unit||"")}</td><td class="r num">${v.price?money(v.price):"–"}</td></tr>`; }).join("")}</table></div>
-  <p class="small mut">⚠ = thức ăn dưới ${LOW_FEED_KG} kg. Tồn kho tự trừ khi người phụ trách ao lưu lượng ăn / xử lý. Hàng ghi “Không lưu kho” (sản xuất tại trại, dùng trong ngày) không bị trừ tồn.</p>
+  const tabs = [["ton","Tồn kho"], ...(edit ? [["nx","Nhập – xuất"]] : []), ["ls","Lịch sử"]];
+  const cur = tabs.some(t => t[0] === tab) ? tab : "ton";
+  const head = `<h2>Kho</h2><div class="seg kseg">${tabs.map(([k, n]) => `<button data-ktab="${k}" class="${k === cur ? "on" : ""}">${n}</button>`).join("")}</div>`;
+  if (!items.length) return head + `<div class="banner">Chưa có danh mục hàng trong kho.${can.admin() ? " Vào tab Quản lý bấm “Tạo danh mục thức ăn mặc định”, hoặc thêm hàng ở tab Nhập – xuất." : ""}</div>`;
+  if (cur === "ton") {
+    // Trạng thái: đỏ = âm, vàng = thức ăn dưới ngưỡng, xám = hết (0), xanh = còn
+    const st = v => { const q = v.qty || 0; return q < 0 ? ["r","Âm – cần kiểm kê"] : q === 0 ? ["","Hết"] : v.group === "thuc_an" && q < LOW_FEED_KG ? ["y","Sắp hết"] : ["g","Còn"]; };
+    const stock = items.filter(([, v]) => !v.noStock), nos = items.filter(([, v]) => v.noStock);
+    const nNeg = stock.filter(([, v]) => (v.qty || 0) < 0).length, nLow = stock.filter(([, v]) => st(v)[0] === "y").length;
+    const row = ([id, v]) => { const [c, t] = st(v); return `<div class="krow k-${c || "z"}"><div class="kn">${esc(v.name)}${v.price ? `<small>Giá gần nhất ${money(v.price)}</small>` : ""}</div><div class="kq"><b>${fmt(Math.round((v.qty || 0) * 10) / 10)}</b> <span>${esc(v.unit || "")}</span></div><span class="chip ${c}">${t}</span></div>`; };
+    const groups = Object.keys(GROUPS).concat([""]).map(g => [g, stock.filter(([, v]) => (v.group || "") === g || (!g && !GROUPS[v.group]))]).filter(([, l]) => l.length);
+    return head + `<div class="ksum">${nNeg ? `<span class="chip r">${nNeg} hàng bị âm</span>` : ""}${nLow ? `<span class="chip y">${nLow} thức ăn sắp hết (dưới ${LOW_FEED_KG} kg)</span>` : ""}${!nNeg && !nLow ? `<span class="chip g">Không có hàng âm / sắp hết</span>` : ""}</div>
+    ${groups.map(([g, l]) => `<section class="kgrp"><h3>${GROUPS[g] || "Khác"} <span class="mut small">${l.length} mặt hàng</span></h3>${l.map(row).join("")}</section>`).join("")}
+    ${nos.length ? `<details class="kgrp"><summary><b>Không lưu kho</b> <span class="mut small">(sản xuất tại trại, dùng trong ngày · ${nos.length} mặt hàng)</span></summary>${nos.map(([, v]) => `<div class="krow k-z"><div class="kn">${esc(v.name)}</div><div class="kq"><span>${esc(v.unit || "")}</span></div><span class="chip">Không trừ tồn</span></div>`).join("")}</details>` : ""}
+    <p class="small mut">Tồn kho tự trừ khi người phụ trách ao lưu lượng ăn / xử lý.</p>`;
+  }
+  if (cur === "nx") return head + `
   ${edit && items.length ? `<div class="panel"><h3 style="margin-top:0">Nhập / xuất / kiểm kê</h3>
     <div class="f2">
       <div><label>Loại</label><select id="mtype"><option value="in">Nhập kho</option><option value="out">Xuất kho (khác cho ao)</option><option value="adj">Kiểm kê (nhập số tồn thực tế)</option></select></div>
@@ -2047,10 +2060,19 @@ function vKho(){
     <div><label>Nhóm</label><select id="igroup">${Object.entries(GROUPS).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select></div>
     <div><label>Đơn vị tính</label><input id="iunit" placeholder="kg, lít, bao…"></div></div>
     <div class="acts"><button class="btn" data-isave>Thêm</button></div></details>` : ""}
-  <h3>Đã trừ tự động từ nhập liệu ao (7 ngày)</h3>
-  ${usedDates.length ? `<div class="tw"><table><tr><th>Ngày</th><th>Hàng</th><th class="r">Lượng</th></tr>
-  ${usedDates.map(d => Object.entries(used[d]).map(([it,q],i) => `<tr><td>${i?"":vnDate(d)}</td><td>${esc(itemName(it))}</td><td class="r num">${fmt(q)} ${esc(itemUnit(it))}</td></tr>`).join("")).join("")}</table></div>` : `<p class="mut">Chưa có.</p>`}
-  <h3>Phiếu nhập / xuất gần đây</h3>
+`;
+  // Lịch sử: bảng gọn hàng × 7 ngày + phiếu gần đây
+  const days = [6,5,4,3,2,1,0].map(i => addDays(today(), -i));
+  const used = {};
+  Object.values(S.logs).filter(l => l.date >= days[0]).forEach(l => {
+    (l.feeds||[]).forEach(f => { (used[f.item] ||= {}); used[f.item][l.date] = (used[f.item][l.date]||0) + (f.kg||0); });
+    (l.treats||[]).forEach(t => { (used[t.item] ||= {}); used[t.item][l.date] = (used[t.item][l.date]||0) + (t.qty||0); });
+  });
+  const uit = Object.keys(used).sort((a, b) => ((S.items[a]||{}).group||"").localeCompare((S.items[b]||{}).group||"") || itemName(a).localeCompare(itemName(b), "vi"));
+  return head + `<h3>Đã dùng cho ao 7 ngày qua (tự trừ từ nhập liệu)</h3>
+  ${uit.length ? `<div class="tw"><table class="kpv"><tr><th>Hàng</th>${days.map(d => `<th class="r">${shortDate(d)}</th>`).join("")}<th class="r">Tổng</th></tr>
+  ${uit.map(it => { const tot = days.reduce((a, d) => a + (used[it][d] || 0), 0); return `<tr><td>${esc(itemName(it))} <span class="small mut">${esc(itemUnit(it))}</span></td>${days.map(d => `<td class="r num">${used[it][d] ? fmt(Math.round(used[it][d] * 10) / 10) : `<span class="mut">·</span>`}</td>`).join("")}<td class="r num"><b>${fmt(Math.round(tot * 10) / 10)}</b></td></tr>`; }).join("")}</table></div>` : `<p class="mut">Chưa có.</p>`}
+  <h3>Phiếu nhập / xuất / kiểm kê gần đây</h3>
   ${S.moves.length ? `<div class="tw"><table><tr><th>Ngày</th><th>Loại</th><th>Hàng</th><th class="r">Lượng</th><th class="r">Đơn giá</th><th>Ghi chú</th><th>Người nhập</th></tr>
   ${S.moves.slice(0,40).map(m=>`<tr><td>${vnDate(m.date)}</td><td>${MV[m.type]||m.type}</td><td>${esc(itemName(m.item))}</td><td class="r num">${m.type==="out"?"−":m.type==="adj"&&m.qty<0?"":"+"}${fmt(m.qty)}</td><td class="r num">${m.price?money(m.price):"–"}</td><td class="small">${esc(m.note||"")}</td><td class="small mut">${esc(userName(m.by))}</td></tr>`).join("")}</table></div>` : `<p class="mut">Chưa có.</p>`}`;
 }
