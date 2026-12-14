@@ -871,7 +871,7 @@ function cycleStats(cy){
   const ended = cy.status === "done" || !!cy.endDate || hv.some(h => h.type === "het");
   // Vụ nhận tôm san: số con nhận là tôm sống thực tế lúc san -> chỉ trừ số tôm hao đã ghi, không trừ thêm tỷ lệ hao 10–20%
   const recv = !!(cy.fromPond || cy.fromCycle || cy.startDate);
-  const recvKg = recv ? S.harv.filter(h => h.type === "san" && h.toPond === cy.pond && h.date >= addDays(cStart(cy), -1) && h.date <= addDays(cStart(cy), 1)).reduce((a, h) => a + (h.kg || 0), 0) : 0;
+  const recvKg = recv ? S.harv.filter(h => h.type === "san" && h.toPond === cy.pond && h.date >= addDays(cStart(cy), -1) && h.date <= addDays(cStart(cy), 1)).reduce((a, h) => a + (h.kg || 0), 0) * (1 - TRANSFER_LOSS) : 0; // kg thực nhận = kg san qua trừ 5% hao
   const deadCnt = logs.reduce((a, l) => a + (l.dead || (l.deadKg && a1 ? l.deadKg * 1000 / a1.water.abw : 0)), 0);
   let bio = null, fcr = null;
   if (ended) {
