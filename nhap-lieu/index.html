@@ -619,10 +619,33 @@ function startData(){
   listen(collection(db,"stockItems"), s => { S.items = {}; s.forEach(d => S.items[d.id] = d.data()); render(); });
   syncLogs();
   listen(collection(db,"harvests"), s => { S.harv = s.docs.map(d => Object.assign({ id:d.id }, d.data())); render(); });
-  listen(query(collection(db,"stockMoves"), orderBy("date","desc"), limit(300)), s => { S.moves = s.docs.map(d => Object.assign({ id:d.id }, d.data())); render(); });
+  listen(query(collection(db,"stockMoves"), orderBy("date","desc"), limit(300)), s => { S.moves = s.docs.map(d => Object.assign({ id:d.id }, d.data())); S.movesReady = true; syncMoveFin(); render(); });
   listen(collection(db,"prices"), s => { S.prices = s.docs.map(d => Object.assign({ id:d.id }, d.data())); render(); });
   listen(collection(db,"tests"), s => { S.tests = s.docs.map(d => Object.assign({ id:d.id }, d.data())); render(); });
-  if (can.fin()) listen(collection(db,"finance"), s => { S.fin = s.docs.map(d => Object.assign({ id:d.id }, d.data())); render(); });
+  if (can.fin()) listen(collection(db,"finance"), s => { S.fin = s.docs.map(d => Object.assign({ id:d.id }, d.data())); S.finReady = true; syncMoveFin(); render(); });
+}
+/* Phiếu nhập kho -> tự ghi khoản chi tương ứng vào Thu – chi (id "mv_" + mã phiếu).
+   Không có đơn giá thì lấy giá nhập gần nhất của mặt hàng (giá cũ). Chạy khi Quản lý / Kế toán mở web,
+   nên phiếu do thủ kho nhập cũng được ghi chi. */
+let moveFinBusy = false;
+async function syncMoveFin(){
+  if (moveFinBusy || !can.fin() || !S.movesReady || !S.finReady) return;
+  const have = new Set(S.fin.map(f => f.id));
+  const ins = S.moves.filter(m => m.type === "in" && m.qty > 0).sort((a, b) => a.date.localeCompare(b.date));
+  const lastP = {}, todo = [];
+  ins.forEach(m => {
+    const p = m.price || lastP[m.item] || (S.items[m.item] && S.items[m.item].price) || null;
+    if (m.price) lastP[m.item] = m.price;
+    if (have.has("mv_" + m.id) || have.has("old_in_" + m.id.replace(/^old_/, "")) || !p) return;
+    const it = S.items[m.item] || {}, g = it.group;
+    todo.push({ id:"mv_" + m.id, d:{ type:"chi", date:m.date, cat: g === "thuc_an" ? "Thức ăn" : ["vi_sinh","khoang","hoa_chat"].includes(g) ? "Vi sinh / khoáng / hóa chất" : "Khác", pond:null,
+      amount:Math.round(m.qty * p), note:`Nhập kho ${fmt(m.qty)} ${it.unit || ""} ${it.name || ""} × ${nf0.format(p)} đ${m.price ? "" : " (giá nhập gần nhất)"}`, moveId:m.id, by:S.email, at:serverTimestamp() } });
+  });
+  if (!todo.length) return;
+  moveFinBusy = true;
+  try { for (let i = 0; i < todo.length; i += 400) { const b = writeBatch(db); todo.slice(i, i + 400).forEach(x => b.set(doc(db,"finance",x.id), x.d)); await b.commit(); } }
+  catch (er) { console.warn("syncMoveFin", er); }
+  finally { moveFinBusy = false; }
 }
 
 /* ===== Khung giao diện ===== */
