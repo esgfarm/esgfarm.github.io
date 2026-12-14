@@ -867,15 +867,33 @@ function cycleStats(cy){
   const adg = a1 && a0 ? (a1.water.abw - a0.water.abw) / daysBetween(a0.date, a1.date) : null;
   const hv = S.harv.filter(h => h.cycleId === cy.id);
   const hKg = hv.reduce((a, h) => a + (h.kg || 0), 0), hCnt = hv.reduce((a, h) => a + (h.kg || 0) * (hSize(h) || 0), 0);
+  const ended = cy.status === "done" || !!cy.endDate || hv.some(h => h.type === "het");
+  // Vụ nhận tôm san: số con nhận là tôm sống thực tế lúc san -> chỉ trừ số tôm hao đã ghi, không trừ thêm tỷ lệ hao 10–20%
+  const recv = !!(cy.fromPond || cy.fromCycle || cy.startDate);
+  const recvKg = recv ? S.harv.filter(h => h.type === "san" && h.toPond === cy.pond && h.date >= addDays(cStart(cy), -1) && h.date <= addDays(cStart(cy), 1)).reduce((a, h) => a + (h.kg || 0), 0) : 0;
+  const deadCnt = logs.reduce((a, l) => a + (l.dead || (l.deadKg && a1 ? l.deadKg * 1000 / a1.water.abw : 0)), 0);
   let bio = null, fcr = null;
-  if (a1 && cy.stockCount) {
-    const alive = sr => Math.max(0, cy.stockCount * sr - hCnt);
-    bio = { lo: alive(SURV_LO) * a1.water.abw / 1000, hi: alive(SURV_HI) * a1.water.abw / 1000 };
-    if (feedCum > 0) fcr = { lo: feedCum / (bio.hi + hKg), hi: feedCum / (bio.lo + hKg) };
+  if (ended) {
+    // Ao đã thu hết: FCR = tổng thức ăn ÷ (tôm đã tỉa/san đi + tôm thu hoạch cuối)
+    if (feedCum > 0 && hKg > 0) { const f = feedCum / (hKg - recvKg); if (hKg - recvKg > 0) fcr = { lo:f, hi:f }; }
+  } else if (a1 && cy.stockCount) {
+    if (recv) {
+      const b = Math.max(0, cy.stockCount - deadCnt - hCnt) * a1.water.abw / 1000;
+      bio = { lo:b, hi:b };
+      // FCR giai đoạn ở ao nhận: thức ăn từ ngày nhận ÷ (sinh khối hiện tại − kg tôm nhận + kg đã thu/san đi)
+      // Thức ăn tính đến ngày cân gần nhất cho khớp với trọng lượng dùng để tính sinh khối
+      const feedW = feedOk ? logs.filter(l => l.date <= a1.date).reduce((a, l) => a + (l.feedTotal || 0), 0) : null;
+      const gain = b - recvKg + hKg;
+      if (feedW > 0 && recvKg > 0 && gain > 0) fcr = { lo:feedW / gain, hi:feedW / gain };
+    } else {
+      const alive = sr => Math.max(0, cy.stockCount * sr - hCnt);
+      bio = { lo: alive(SURV_LO) * a1.water.abw / 1000, hi: alive(SURV_HI) * a1.water.abw / 1000 };
+      if (feedCum > 0) fcr = { lo: feedCum / (bio.hi + hKg), hi: feedCum / (bio.lo + hKg) };
+    }
   }
   const size = a1 && a1.water.abw > 0 ? 1000 / a1.water.abw : null, price = priceForSize(size ? Math.round(size) : null);
   const val = bio && price ? { lo: bio.lo * price, hi: bio.hi * price } : null;
-  return { feedCum, a1, adg, bio, fcr, hKg, size, price, val };
+  return { feedCum, a1, adg, bio, fcr, hKg, size, price, val, recv, recvKg };
 }
 const rng = (r, d = 0) => { if (!r) return "–"; const f = new Intl.NumberFormat("vi-VN", { minimumFractionDigits:d, maximumFractionDigits:d }); const a = f.format(r.lo), b = f.format(r.hi); return a === b ? a : `${a}–${b}`; };
 const tons = kg => kg == null ? "Đang tải…" : kg >= 1000 ? nf.format(Math.round(kg / 100) / 10) + " tấn" : nf0.format(kg) + " kg";
@@ -1579,8 +1597,8 @@ function vPondInfo(p, cy, hist){
     ${k("#0a8a93", "vu", "Ngày nuôi (DOC)", daysBetween(cy.stockDate, t), `Thả ${vnDate(cy.stockDate)} · ${fmt(cy.stockCount)} con`)}
     ${k("#7a55c9", "scale", "Trọng lượng bình quân", st.a1 ? fmt(st.a1.water.abw) + " g" : "–", st.a1 ? `Cân ${shortDate(st.a1.date)} · ${st.size ? Math.round(st.size) + " con/kg" : ""}${st.adg != null ? " · tăng " + fmt(Math.round(st.adg * 100) / 100) + " g/ngày" : ""}` : "Chưa có số cân")}
     ${k("#2a9d5c", "feed", "Thức ăn tích lũy", tons(st.feedCum), feedPts.length ? `Gần nhất ${fmt(feedPts.at(-1).v)} kg (${shortDate(feedPts.at(-1).d)})` : "")}
-    ${k("#2a78d6", "ao", "Sinh khối ước tính", st.bio ? rng({ lo:st.bio.lo, hi:st.bio.hi }) + " kg" : "–", `Tỷ lệ sống ${SURV_LO * 100}–${SURV_HI * 100}%`)}
-    ${k("#e07a1f", "gauge", "FCR ước tính", st.fcr ? rng(st.fcr, 2) : "–", st.hKg ? `Đã thu/san ${fmt(st.hKg)} kg` : "")}
+    ${k("#2a78d6", "ao", "Sinh khối ước tính", st.bio ? rng({ lo:st.bio.lo, hi:st.bio.hi }) + " kg" : "–", st.recv ? `Nhận san ${fmt(st.recvKg)} kg, trừ tôm hao đã ghi` : `Tỷ lệ sống ${SURV_LO * 100}–${SURV_HI * 100}%`)}
+    ${k("#e07a1f", "gauge", "FCR ước tính", st.fcr ? rng(st.fcr, 2) : "–", st.recv ? "Từ ngày nhận san đến lần cân gần nhất" + (st.hKg ? ` · đã thu/san ${fmt(st.hKg)} kg` : "") : st.hKg ? `Đã thu/san ${fmt(st.hKg)} kg` : "")}
     ${fin ? k("#c47f00", "coin", "Giá trị tôm ước tính", st.val ? rng({ lo:st.val.lo / 1e6, hi:st.val.hi / 1e6 }) + " tr" : "–", st.price ? `Giá ${nf0.format(Math.round(st.price))} đ/kg` : "Chưa có giá cho size này") : ""}
     ${dead ? k("#d93b24", "down", "Tôm hao ghi nhận", "~" + fmt(dead) + " con", fmt(deadKg) + " kg trong vụ") : ""}
   </div>
