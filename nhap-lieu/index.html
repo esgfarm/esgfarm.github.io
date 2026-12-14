@@ -219,6 +219,23 @@ td.wrap{white-space:normal;min-width:220px}
 .xtg{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.xtg button{border:1.5px solid var(--line);background:#fff;border-radius:99px;padding:6px 12px;font:inherit;font-size:13.5px;font-weight:600;color:var(--mut);cursor:pointer}.xtg button.on{border-color:var(--ac);background:var(--acs);color:var(--ac)}
 @media (max-width:700px){.seg.qseg{display:grid!important;grid-template-columns:1fr 1fr;width:100%}.qseg button{white-space:nowrap;padding:9px 6px}}
 .qt input.pr{width:96px}.qt select.tt{min-width:0;width:auto}.qt th.qtia{background:#fdf3e1;color:#8a5a00}
+#qchat .qc-fab{position:fixed;right:16px;bottom:16px;z-index:60;border:0;border-radius:99px;background:var(--ac);color:#fff;font:inherit;font-weight:700;padding:12px 18px;box-shadow:0 6px 18px rgba(0,0,0,.22);cursor:pointer}
+#qchat .qc-panel{position:fixed;right:16px;bottom:16px;z-index:61;width:min(400px,calc(100vw - 32px));height:min(560px,calc(100vh - 100px));background:#fff;border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.25);display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line)}
+#qchat .qc-panel[hidden],#qchat .qc-fab[hidden]{display:none}
+#qchat .qc-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:var(--ac);color:#fff}
+#qchat .qc-x{border:0;background:none;color:#fff;font-size:18px;cursor:pointer}
+#qchat .qc-body{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px;background:#f6f8f7}
+#qchat .qc-m{max-width:92%;padding:9px 12px;border-radius:12px;background:#fff;border:1px solid var(--line);font-size:14px;line-height:1.45}
+#qchat .qc-m.me{align-self:flex-end;background:var(--acs);border-color:transparent}
+#qchat .qc-m ul{margin:4px 0 0;padding-left:18px}
+#qchat .qc-r{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed var(--line);padding:3px 0}
+#qchat .qc-r span{color:var(--mut)}#qchat .qc-r b{text-align:right}
+#qchat .qc-warn{margin-top:6px;color:var(--bad);font-weight:600}
+#qchat .qc-chips{display:flex;gap:6px;overflow-x:auto;padding:8px 10px;border-top:1px solid var(--line)}
+#qchat .qc-chips button{flex:none;border:1px solid var(--line);background:#fff;border-radius:99px;padding:5px 10px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+#qchat .qc-in{display:flex;gap:6px;padding:10px;border-top:1px solid var(--line)}#qchat .qc-in input{flex:1;min-width:0}
+@media (max-width:700px){#qchat .qc-fab span{display:none}#qchat .qc-fab{bottom:76px;padding:12px 14px}#qchat .qc-panel{bottom:8px;right:8px;width:calc(100vw - 16px);height:calc(100vh - 90px)}}
+@media print{#qchat{display:none}}
 .xnt td,.xnt th{padding:6px 8px}.xcell{display:flex;gap:4px}.xnt select.xr{min-width:112px;max-width:120px}.xnt input.xct{width:64px;text-align:right}.xnt input.xv{width:110px;text-align:right}
 .xnt select.xr.neg{background:var(--oks);color:var(--ok);border-color:var(--ok)}.xnt select.xr.susp{background:var(--warns);color:var(--warn);border-color:var(--warn)}.xnt select.xr.pos{background:var(--bad);color:#fff;border-color:var(--bad)}
 .xnt tr.chg td{background:var(--acs)}
@@ -647,7 +664,157 @@ UI.dirty = false;
 document.addEventListener("input", e => { if (S.user && e.target.closest("#main") && !e.target.closest(".lgp") && e.target.matches("input,textarea")) UI.dirty = true; });
 function rerender(){ UI.dirty = false; render(); }
 
+/* ===== Hỏi nhanh: chat box tra cứu số liệu (không dùng AI, chỉ đọc số liệu đã tải trên web) ===== */
+const CHAT = { open:false, msgs:[], lastPond:null };
+const nrm = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "d").toLowerCase();
+function chatMount(){
+  let box = document.getElementById("qchat");
+  if (!role()) { if (box) box.hidden = true; return; }
+  if (!box) {
+    box = document.createElement("div"); box.id = "qchat";
+    box.innerHTML = `<button class="qc-fab" data-qcopen title="Hỏi nhanh số liệu ao">💬 <span>Hỏi nhanh</span></button>
+      <div class="qc-panel" hidden><div class="qc-head"><b>Hỏi nhanh số liệu</b><button class="qc-x" data-qcclose title="Đóng">✕</button></div>
+      <div class="qc-body" id="qcbody"></div><div class="qc-chips" id="qcchips"></div>
+      <form class="qc-in" id="qcform"><input id="qcinput" placeholder="Vd: D4 hôm qua ăn bao nhiêu?" autocomplete="off"><button class="btn p">Gửi</button></form></div>`;
+    document.body.appendChild(box);
+    box.addEventListener("click", e => {
+      if (e.target.closest("[data-qcopen]")) { CHAT.open = true; chatShow(); }
+      if (e.target.closest("[data-qcclose]")) { CHAT.open = false; chatShow(); }
+      const c = e.target.closest("[data-qcask]"); if (c) chatAsk(c.dataset.qcask);
+    });
+    box.querySelector("#qcform").addEventListener("submit", e => { e.preventDefault(); const i = $("#qcinput"); const q = i.value.trim(); if (q) { i.value = ""; chatAsk(q); } });
+  }
+  box.hidden = false;
+}
+function chatShow(){
+  const box = document.getElementById("qchat"); if (!box) return;
+  box.querySelector(".qc-panel").hidden = !CHAT.open; box.querySelector(".qc-fab").hidden = CHAT.open;
+  if (CHAT.open && !CHAT.msgs.length) CHAT.msgs.push({ me:false, h:`Chào ${esc((S.me && S.me.name) || "anh/chị")}! Gõ tên ao hoặc câu hỏi, ví dụ: <i>“D4”</i>, <i>“A5 hôm qua ăn bao nhiêu”</i>, <i>“tồn kho No.4”</i>, <i>“ao nào chưa nhập”</i>. Gõ <i>“giúp”</i> để xem các câu hỏi được.` });
+  chatDraw(); if (CHAT.open) setTimeout(() => $("#qcinput") && $("#qcinput").focus(), 50);
+}
+function chatDraw(){
+  const b = $("#qcbody"); if (!b) return;
+  b.innerHTML = CHAT.msgs.map(m => `<div class="qc-m ${m.me ? "me" : ""}">${m.h}</div>`).join("");
+  b.scrollTop = b.scrollHeight;
+  const p = CHAT.lastPond;
+  const chips = p ? [`${p}`, `${p} hôm qua ăn`, `${p} tổng ăn`, `${p} môi trường`, `${p} xét nghiệm`, `${p} cân tôm`, `${p} hao`]
+                  : ["Ao chưa nhập hôm qua", "Tổng ăn hôm qua", "Tồn kho", "Ao dương tính", "Thu hoạch gần đây", "Giúp"];
+  $("#qcchips").innerHTML = chips.map(c => `<button data-qcask="${esc(c)}">${esc(c)}</button>`).join("");
+}
+function chatAsk(q){
+  CHAT.msgs.push({ me:true, h:esc(q) });
+  let a; try { a = chatAnswer(q); } catch (e) { console.error(e); a = "Em chưa trả lời được câu này, anh/chị thử hỏi cách khác."; }
+  CHAT.msgs.push({ me:false, h:a }); if (CHAT.msgs.length > 60) CHAT.msgs.splice(0, CHAT.msgs.length - 60);
+  chatDraw();
+}
+// Đọc ngày trong câu hỏi: hôm nay / hôm qua / hôm kia / dd/mm
+function chatDate(t){
+  if (/hom kia/.test(t)) return addDays(today(), -2);
+  if (/hom qua/.test(t)) return addDays(today(), -1);
+  if (/hom nay/.test(t)) return today();
+  const m = t.match(/(\d{1,2})\s*[\/\-.]\s*(\d{1,2})(?:\s*[\/\-.]\s*(\d{2,4}))?/);
+  if (m) { const y = m[3] ? (m[3].length === 2 ? "20" + m[3] : m[3]) : today().slice(0, 4); const d = `${y}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`; return d > today() ? `${+y - 1}${d.slice(4)}` : d; }
+  return null;
+}
+const qcRow = (k, v) => `<div class="qc-r"><span>${k}</span><b>${v}</b></div>`;
+const qcLog = (p, d) => S.logs[p + "_" + d];
+const qcFeedTxt = l => !l ? "chưa nhập" : (l.feedTotal || 0) > 0 ? `<b>${fmt(l.feedTotal)} kg</b> (${(l.feeds || []).map(f => `${esc(itemName(f.item))} ${fmt(f.kg)}`).join(", ")})` : (l.note || "").includes(NO_FEED) ? "không cho ăn" : "0 kg";
+function qcLastLog(p, pred){ return Object.values(S.logs).filter(l => l.pond === p && pred(l)).sort((a, b) => b.date.localeCompare(a.date))[0]; }
+function chatAnswer(q){
+  const t = nrm(q), d = chatDate(t);
+  const pm = t.match(/\b([abcd])\s?-?\s?([1-6])\b/); const p = pm ? (pm[1] + pm[2]).toUpperCase() : null;
+  if (p) CHAT.lastPond = p;
+  const has = re => re.test(t);
+  if (has(/^(giup|help|\?|huong dan)/) || t === "giup") return `Có thể hỏi:<ul>
+    <li><b>Tên ao</b> (vd “D4”): tóm tắt ao</li><li>“D4 hôm qua ăn bao nhiêu”, “D4 ăn 10/12”</li><li>“D4 tổng ăn” / “FCR D4”</li>
+    <li>“D4 xử lý hôm qua”, “D4 môi trường”, “D4 cân tôm”, “D4 hao”, “D4 xét nghiệm”, “D4 thu hoạch”</li>
+    <li>“Ao chưa nhập hôm qua”, “Tổng ăn hôm qua”, “Tồn kho”, “Tồn kho No.4”, “Ao dương tính”, “Thu hoạch gần đây”</li></ul>`;
+  // --- câu hỏi cả farm ---
+  if (!p && has(/chua nhap|thieu|chua cap nhat/)) {
+    const dd = d || addDays(today(), -1);
+    const miss = POND_IDS.filter(x => { const c = activeCycle(x); return c && cStart(c) <= dd && !fedDay(x, dd); });
+    return miss.length ? `Ngày ${vnDate(dd)} còn <b>${miss.length} ao</b> chưa nhập lượng ăn:<br>${miss.map(x => `${x} <span class="mut">(${esc(userName((S.ponds[x] || {}).owner))})</span>`).join("<br>")}` : `Ngày ${vnDate(dd)} các ao đang nuôi đã nhập đủ lượng ăn ✓`;
+  }
+  if (!p && has(/\bton\b|\bkho\b|con bao nhieu/)) {
+    const its = Object.entries(S.items).filter(([, i]) => !i.noStock);
+    const key = t.replace(/ton kho|ton|kho|con bao nhieu|\?/g, "").trim();
+    const kw = key.replace(/no\s*\.?\s*/g, "no.").split(/\s+/).filter(Boolean);
+    const hit = kw.length ? its.filter(([, i]) => kw.every(k => nrm(i.name).replace(/no\s*\.?\s*/g, "no.").includes(k))) : [];
+    const list = (hit.length ? hit : its.filter(([, i]) => Math.abs(i.qty || 0) > 0.01)).sort((a, b) => a[1].name.localeCompare(b[1].name));
+    if (!list.length) return kw.length ? `Không tìm thấy mặt hàng “${esc(key)}”.` : "Kho chưa có mặt hàng nào còn tồn.";
+    return `${hit.length ? "" : "Tồn kho hiện tại:"}${list.map(([, i]) => qcRow(esc(i.name), `${(i.qty || 0) < 0 ? "⚠ " : ""}${fmt(Math.round((i.qty || 0) * 10) / 10)} ${esc(i.unit || "")}`)).join("")}`;
+  }
+  if (!p && has(/duong tinh|ehp|ahpnd|ems|benh|pcr|xet nghiem|vibrio/)) {
+    const latest = {}; S.tests.forEach(x => { if (x.type !== "pcr") return; const k = x.pond + "|" + x.target; if (!latest[k] || latest[k].date < x.date) latest[k] = x; });
+    const pos = Object.values(latest).filter(x => activeCycle(x.pond) && (x.result === "pos" || x.result === "susp")).sort((a, b) => a.pond.localeCompare(b.pond));
+    return pos.length ? `Ao đang nuôi có kết quả PCR gần nhất <b>dương tính / nghi ngờ</b>:<br>${pos.map(x => `${x.pond}: ${esc(x.target)} ${x.result === "pos" ? "dương tính" : "nghi ngờ"}${x.ct != null ? ` (Ct ${fmt(x.ct)})` : ""} – ${vnDate(x.date)}`).join("<br>")}` : "Không có ao đang nuôi nào có kết quả PCR gần nhất dương tính ✓";
+  }
+  if (!p && has(/thu hoach|thu tia|san tom|da thu|ban tom/)) {
+    const from = d || addDays(today(), -14);
+    const hv = S.harv.filter(h => h.date >= from).sort((a, b) => b.date.localeCompare(a.date));
+    if (!hv.length) return `Không có lần thu / san nào từ ${vnDate(from)}.`;
+    return `Thu hoạch / san từ ${vnDate(from)}:<br>${hv.map(h => `${vnDate(h.date).slice(0, 5)} · <b>${h.pond}</b> ${(HARV_TYPES[h.type] || h.type).toLowerCase()} ${fmt(h.kg)} kg${hSize(h) ? `, size ${hSizeTxt(h)}` : ""}${h.toPond ? ` → ${h.toPond}` : ""}${can.fin() && h.price ? `, ${nf0.format(h.price)} đ/kg` : ""}`).join("<br>")}`;
+  }
+  if (!p && has(/tong an|an bao nhieu|thuc an/)) {
+    const dd = d || addDays(today(), -1);
+    const ls = POND_IDS.map(x => qcLog(x, dd)).filter(l => l && (l.feedTotal || 0) > 0);
+    const tot = ls.reduce((a, l) => a + l.feedTotal, 0);
+    return ls.length ? `Ngày ${vnDate(dd)} cả farm ăn <b>${fmt(tot)} kg</b> (${ls.length} ao):<br>${ls.sort((a, b) => a.pond.localeCompare(b.pond)).map(l => `${l.pond}: ${fmt(l.feedTotal)} kg`).join(" · ")}` : `Chưa có số liệu lượng ăn ngày ${vnDate(dd)}.`;
+  }
+  if (!p) return `Em chưa hiểu câu hỏi. Anh/chị thử gõ tên ao (vd “D4”) hoặc gõ <i>“giúp”</i> để xem các câu hỏi được.`;
+  // --- câu hỏi theo ao ---
+  const cy = activeCycle(p), lc = cy || Object.values(S.cycles).filter(c => c.pond === p).sort((a, b) => (b.endDate || "").localeCompare(a.endDate || ""))[0];
+  const head = `<b>Ao ${p}</b>${cy ? "" : ` <span class="mut">(đang trống${lc && lc.endDate ? `, vụ trước kết thúc ${vnDate(lc.endDate)}` : ""})</span>`}<br>`;
+  if (has(/xu ly|thuoc|vi sinh|khoang|hoa chat/)) {
+    const l = d ? qcLog(p, d) : qcLastLog(p, x => (x.treats || []).length);
+    if (!l) return head + (d ? `Ngày ${vnDate(d)} chưa có số liệu.` : "Chưa có lần xử lý nào.");
+    return head + `Xử lý ngày ${vnDate(l.date)}:<br>${(l.treats || []).length ? l.treats.map(x => `${esc(itemName(x.item))}: ${fmt(x.qty)} ${esc(itemUnit(x.item))}`).join("<br>") : "không có"}`;
+  }
+  if (has(/moi truong|chi so nuoc|\bph\b|no2|\bkiem\b(?! tra)|do man|oxy|nhiet do/)) {
+    const out = WATER.filter(f => f.k !== "abw").map(f => { const l = qcLastLog(p, x => x.water && x.water[f.k] != null); return l ? qcRow(f.n, `${f.bad && f.bad(l.water[f.k]) ? "⚠ " : ""}${fmt(l.water[f.k])} <span class="mut">(${vnDate(l.date).slice(0, 5)})</span>`) : ""; }).join("");
+    return head + (out ? "Chỉ số môi trường đo gần nhất:" + out : "Chưa có số đo môi trường.");
+  }
+  if (has(/xet nghiem|pcr|ehp|vibrio|benh|ahpnd/)) {
+    const ts = S.tests.filter(x => x.pond === p).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
+    return head + (ts.length ? ts.map(x => `${vnDate(x.date).slice(0, 5)} · ${x.type === "pcr" ? `PCR ${testResult(x)}` : `Vibrio: ${testResult(x)}`}`).join("<br>") : "Chưa có kết quả xét nghiệm.");
+  }
+  if (has(/thu hoach|thu tia|san|da thu|ban/)) {
+    const hv = S.harv.filter(h => h.pond === p || h.toPond === p).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
+    return head + (hv.length ? hv.map(h => `${vnDate(h.date)} · ${h.toPond === p ? `nhận san từ ${h.pond}` : (HARV_TYPES[h.type] || h.type)} ${fmt(h.kg)} kg${hSize(h) ? `, size ${hSizeTxt(h)}` : ""}${h.toPond && h.toPond !== p ? ` → ${h.toPond}` : ""}${can.fin() && h.price ? `, ${nf0.format(h.price)} đ/kg` : ""}`).join("<br>") : "Chưa có lần thu / san nào.");
+  }
+  if (!lc) return head + "Ao chưa có vụ nuôi nào trên web.";
+  const st = cycleStats(lc);
+  if (has(/\bcan\b|size|co tom|trong luong|abw|tang trong|adg/)) {
+    return head + (st.a1 ? qcRow("Cân gần nhất", `${fmt(st.a1.water.abw)} g/con (${vnDate(st.a1.date)})`) + qcRow("Size", `${fmt(Math.round(st.size))} con/kg`) + (st.adg != null ? qcRow("Tăng trọng", `${fmt(Math.round(st.adg * 100) / 100)} g/ngày`) : "") : "Chưa có lần cân tôm nào trong vụ.");
+  }
+  if (has(/hao|chet/)) {
+    const ls = Object.values(S.logs).filter(l => l.pond === p && l.date >= cStart(lc) && (l.deadKg || l.dead)).sort((a, b) => b.date.localeCompare(a.date));
+    const kg = ls.reduce((a, l) => a + (l.deadKg || 0), 0);
+    return head + (ls.length ? qcRow("Tổng tôm hao cả vụ", `${fmt(Math.round(kg * 10) / 10)} kg`) + "Gần nhất: " + ls.slice(0, 5).map(l => `${vnDate(l.date).slice(0, 5)}: ${fmt(l.deadKg)} kg`).join(" · ") : "Chưa ghi nhận tôm hao trong vụ.");
+  }
+  if (has(/tong an|tong thuc an|fcr|luy ke|tich luy/)) {
+    return head + qcRow("Tổng ăn cả vụ", tons(st.feedCum)) + (st.fcr ? qcRow("FCR ước tính", rng(st.fcr, 2)) : "") + (st.hKg ? qcRow("Đã thu / san", `${fmt(st.hKg)} kg`) : "");
+  }
+  if (has(/\ban\b|cho an|thuc an|bao nhieu kg/) || d) {
+    const dd = d || addDays(today(), -1); const l = qcLog(p, dd);
+    const last7 = [1,2,3,4,5,6,7].map(i => addDays(dd, -i + 1)).reverse().map(x => { const v = qcLog(p, x); return `${vnDate(x).slice(0, 5)}: ${v ? fmt(v.feedTotal || 0) : "–"}`; });
+    return head + `Ngày ${vnDate(dd)}: ${qcFeedTxt(l)}<br><span class="small mut">7 ngày: ${last7.join(" · ")}</span>`;
+  }
+  // Tóm tắt ao
+  const lastFed = qcLastLog(p, x => (x.feedTotal || 0) > 0);
+  const latest = {}; S.tests.filter(x => x.pond === p && x.type === "pcr" && x.date >= cStart(lc)).forEach(x => { if (!latest[x.target] || latest[x.target].date < x.date) latest[x.target] = x; });
+  const pos = Object.values(latest).filter(x => x.result !== "neg");
+  return head + qcRow("Người phụ trách", esc(userName((S.ponds[p] || {}).owner)))
+    + qcRow("Ngày thả / DOC", `${vnDate(lc.stockDate)}${lc.startDate ? ` (nhận san ${vnDate(lc.startDate).slice(0, 5)})` : ""} · DOC ${daysBetween(lc.stockDate, lc.endDate || today())}`)
+    + (st.a1 ? qcRow("Cân gần nhất", `${fmt(st.a1.water.abw)} g · size ${fmt(Math.round(st.size))} con/kg (${vnDate(st.a1.date).slice(0, 5)})`) : "")
+    + (st.bio ? qcRow("Sinh khối ước tính", `${rng({ lo:st.bio.lo / 1000, hi:st.bio.hi / 1000 }, 1)} tấn`) : "")
+    + (lastFed ? qcRow("Ăn gần nhất", `${fmt(lastFed.feedTotal)} kg (${vnDate(lastFed.date).slice(0, 5)})`) : "")
+    + qcRow("Tổng ăn cả vụ", tons(st.feedCum))
+    + (st.hKg ? qcRow("Đã thu / san", `${fmt(st.hKg)} kg`) : "")
+    + (pos.length ? `<div class="qc-warn">⚠ ${pos.map(x => `${esc(x.target)} ${x.result === "pos" ? "dương tính" : "nghi ngờ"} (${vnDate(x.date).slice(0, 5)})`).join(", ")}</div>` : "");
+}
 function render(){
+  chatMount();
   if (!S.user) return;
   if (UI.dirty) return;
   if (!role() && !S.meChecked) { $("#tabs").hidden = true; $("#main").innerHTML = `<div class="login"><div class="panel"><h2>Đang kiểm tra quyền truy cập…</h2><p class="mut">Tài khoản <b>${esc(loginName(S.email))}</b>. Nếu chờ lâu, kiểm tra wifi/4G.</p></div></div>`; return; }
