@@ -733,8 +733,11 @@ function chatDraw(){
                   : ["Ao chưa nhập hôm qua", "Tổng ăn hôm qua", "Tồn kho", "Ao dương tính", "Thu hoạch gần đây", ...(can.fin() ? ["Tổng tiền bán tôm"] : []), "Giúp"];
   $("#qcchips").innerHTML = chips.map(c => `<button data-qcask="${esc(c)}">${esc(c)}</button>`).join("");
 }
-function chatAsk(q){
+async function chatAsk(q){
   CHAT.msgs.push({ me:true, h:esc(q) });
+  // Ao hỏi đến có vụ cũ chưa tải nhật ký -> tải trước rồi mới trả lời
+  const pm = nrm(q).match(/\b([abcd])\s?-?\s?([1-6])\b/), pp = pm ? (pm[1] + pm[2]).toUpperCase() : null;
+  if (pp && !(S.oldLoaded && S.oldLoaded[pp] === true)) { const c = Object.values(S.cycles).filter(x => x.pond === pp).map(cStart).sort()[0]; if (c && (!logsFrom || c < logsFrom)) { CHAT.msgs.push({ me:false, h:"<span class=\"mut\">Đang tải số liệu ao " + pp + "…</span>" }); chatDraw(); await ensurePondLogs(pp); CHAT.msgs.pop(); } }
   let a; try { a = chatAnswer(q); } catch (e) { console.error(e); a = "Em chưa trả lời được câu này, anh/chị thử hỏi cách khác."; }
   CHAT.msgs.push({ me:false, h:a }); if (CHAT.msgs.length > 60) CHAT.msgs.splice(0, CHAT.msgs.length - 60);
   chatDraw();
@@ -752,6 +755,54 @@ const qcRow = (k, v) => `<div class="qc-r"><span>${k}</span><b>${v}</b></div>`;
 const qcLog = (p, d) => S.logs[p + "_" + d];
 const qcFeedTxt = l => !l ? "chưa nhập" : (l.feedTotal || 0) > 0 ? `<b>${fmt(l.feedTotal)} kg</b> (${(l.feeds || []).map(f => `${esc(itemName(f.item))} ${fmt(f.kg)}`).join(", ")})` : (l.note || "").includes(NO_FEED) ? "không cho ăn" : "0 kg";
 function qcLastLog(p, pred){ return Object.values(S.logs).filter(l => l.pond === p && pred(l)).sort((a, b) => b.date.localeCompare(a.date))[0]; }
+/* Báo cáo 1 vụ: tỷ lệ sống, FCR, chi phí – lời/lỗ */
+function cycleDays(c){ const a = cStart(c), b = c.endDate || today(); return a && b >= a ? daysBetween(a, b) + 1 : 0; }
+function pondCost(cy){
+  const end = cy.endDate || today(), logs = Object.values(S.logs).filter(l => l.pond === cy.pond && l.date >= cStart(cy) && l.date <= end);
+  let feed = 0, trt = 0; const noPrice = new Set();
+  logs.forEach(l => {
+    (l.feeds || []).forEach(f => { const pr = S.items[f.item] && S.items[f.item].price; if (pr) feed += (f.kg || 0) * pr; else if (f.kg) noPrice.add(itemName(f.item)); });
+    (l.treats || []).forEach(t => { const pr = S.items[t.item] && S.items[t.item].price; if (pr) trt += (t.qty || 0) * pr; else if (t.qty) noPrice.add(itemName(t.item)); });
+  });
+  const inCy = f => (f.date || "") >= addDays(cStart(cy), -5) && (f.date || "") <= end;
+  const seed = S.fin.filter(f => f.type === "chi" && f.cat === "Con giống" && (f.id === "old_seed_" + cy.id || (f.pond === cy.pond && inCy(f)))).reduce((a, f) => a + (f.amount || 0), 0);
+  const own = S.fin.filter(f => f.type === "chi" && f.pond === cy.pond && f.cat !== "Con giống" && inCy(f)).reduce((a, f) => a + (f.amount || 0), 0);
+  // Điện, lương, nhiên liệu ghi chung: chia đều cho các ao đang nuôi theo số ngày nuôi trong tháng
+  let shared = 0; const cats = ["Điện", "Lương", "Nhiên liệu"];
+  const months = {}; S.fin.filter(f => f.type === "chi" && !f.pond && cats.includes(f.cat)).forEach(f => { const m = (f.date || "").slice(0, 7); months[m] = (months[m] || 0) + (f.amount || 0); });
+  Object.entries(months).forEach(([m, amt]) => {
+    const m0 = m + "-01", m1 = addDays(addDays(m0, 32).slice(0, 7) + "-01", -1);
+    const ov = c => { const a = cStart(c) > m0 ? cStart(c) : m0, b = (c.endDate || today()) < m1 ? (c.endDate || today()) : m1; return b >= a ? daysBetween(a, b) + 1 : 0; };
+    const tot = Object.values(S.cycles).reduce((a, c) => a + ov(c), 0), mine = ov(cy);
+    if (tot && mine) shared += amt * mine / tot;
+  });
+  const rev = S.fin.filter(f => f.type === "thu" && f.cat === "Bán tôm" && f.pond === cy.pond && inCy(f)).reduce((a, f) => a + (f.amount || 0), 0);
+  return { feed, trt, seed, own, shared, rev, total: feed + trt + seed + own + shared, noPrice:[...noPrice], sharedMonths:Object.keys(months) };
+}
+function pondReport(p, cy, want){
+  const all = !want.surv && !want.fcr && !want.cost, st = cycleStats(cy), ended = cy.status === "done" || !!cy.endDate;
+  const hv = S.harv.filter(h => h.cycleId === cy.id), cnt = hv.reduce((a, h) => a + (h.kg || 0) * (hSize(h) || 0), 0), noSize = hv.some(h => !hSize(h));
+  const recv = !!(cy.fromPond || cy.fromCycle || cy.startDate);
+  let out = `<b>Ao ${p}</b> · vụ ${recv ? "nhận san" : "thả"} ${vnDate(cStart(cy))}${ended ? ` → ${vnDate(cy.endDate)} (đã kết thúc)` : " (đang nuôi)"} · ${cycleDays(cy)} ngày<br>`;
+  if (all || want.surv) {
+    if (!cy.stockCount) out += qcRow("Tỷ lệ sống", "chưa có số con thả");
+    else if (ended) out += qcRow("Tỷ lệ sống", `${fmt(Math.round(cnt / cy.stockCount * 1000) / 10)}%`) + `<div class="small mut">${nf0.format(Math.round(cnt))} con thu (kg × size từng đợt) ÷ ${nf0.format(cy.stockCount)} con ${recv ? "nhận" : "thả"}${noSize ? " · có đợt thu thiếu size nên số con có thể thấp hơn thực tế" : ""}</div>`;
+    else out += qcRow("Tỷ lệ sống", `chưa thu hết`) + `<div class="small mut">${cnt ? `Đã thu/san ${nf0.format(Math.round(cnt))} con (${fmt(Math.round(cnt / cy.stockCount * 1000) / 10)}% số ${recv ? "nhận" : "thả"}). ` : ""}Web đang ước tính sinh khối với tỷ lệ sống ${recv ? "95% số con nhận" : SURV_LO * 100 + "–" + SURV_HI * 100 + "%"}.</div>`;
+  }
+  if (all || want.fcr) out += qcRow("FCR" + (ended ? "" : " ước tính"), st.fcr ? rng(st.fcr, 2) : st.feedCum == null ? "đang tải…" : "chưa đủ số liệu") + qcRow("Tổng thức ăn", tons(st.feedCum)) + (st.hKg ? qcRow("Đã thu / san", `${fmt(Math.round(st.hKg * 10) / 10)} kg`) : "");
+  if (all || want.cost) {
+    if (!can.fin()) out += `<div class="small mut">Phần chi phí, lời/lỗ chỉ Quản lý / Kế toán xem được.</div>`;
+    else {
+      const c = pondCost(cy);
+      out += `<div style="margin-top:6px"><b>Chi phí vụ</b></div>` + qcRow("Thức ăn", money(Math.round(c.feed))) + qcRow("Vi sinh, khoáng, thuốc", money(Math.round(c.trt))) + qcRow("Con giống", c.seed ? money(c.seed) : (recv ? "– (nhận san)" : "–"))
+        + (c.own ? qcRow("Chi riêng ao khác", money(c.own)) : "") + qcRow("Điện, lương (chia theo ngày nuôi)", c.shared ? money(Math.round(c.shared)) : "chưa có số liệu")
+        + qcRow("<b>Tổng chi</b>", `<b>${money(Math.round(c.total))}</b>`) + (st.hKg ? qcRow("Giá thành / kg tôm", money(Math.round(c.total / st.hKg))) : "")
+        + qcRow("Tiền bán tôm", money(c.rev)) + (ended || c.rev ? qcRow("<b>Lời / lỗ</b>", `<b class="${c.rev - c.total < 0 ? "bad" : "ok"}">${money(Math.round(c.rev - c.total))}</b>`) : "")
+        + `<div class="small mut">Thức ăn, thuốc tính theo giá nhập gần nhất.${c.noPrice.length ? " Chưa có giá: " + esc(c.noPrice.join(", ")) + "." : ""}${c.shared ? "" : " Chưa nhập tiền điện, lương lên web nên chưa tính."}${recv ? " Chưa tính tiền tôm nhận san." : ""}</div>`;
+    }
+  }
+  return out;
+}
 function chatAnswer(q){
   const t = nrm(q), d = chatDate(t);
   const pm = t.match(/\b([abcd])\s?-?\s?([1-6])\b/); const p = pm ? (pm[1] + pm[2]).toUpperCase() : null;
@@ -759,7 +810,7 @@ function chatAnswer(q){
   const has = re => re.test(t);
   if (has(/^(giup|help|\?|huong dan)/) || t === "giup") return `Có thể hỏi:<ul>
     <li><b>Tên ao</b> (vd “D4”): tóm tắt ao</li><li>“D4 hôm qua ăn bao nhiêu”, “D4 ăn 10/12”</li><li>“D4 tổng ăn” / “FCR D4”</li>
-    <li>“D4 xử lý hôm qua”, “D4 môi trường”, “D4 cân tôm”, “D4 hao”, “D4 xét nghiệm”, “D4 thu hoạch”</li>
+    <li>“D4 xử lý hôm qua”, “D4 môi trường”, “D4 cân tôm”, “D4 hao”, “D4 xét nghiệm”, “D4 thu hoạch”</li><li>“B3 tỷ lệ sống”, “B3 FCR”, “B3 chi phí” (lời/lỗ), “A1 chi phí vụ trước”</li>
     <li>“Ao chưa nhập hôm qua”, “Tổng ăn hôm qua”, “Tồn kho”, “Tồn kho No.4”, “Ao dương tính”, “Thu hoạch gần đây”</li>${can.fin() ? "<li>“Tổng tiền bán tôm”, “Tiền bán tôm tháng 12”, “Tiền bán tôm B3”</li>" : ""}</ul>`;
   // --- tiền bán tôm (chỉ Quản lý / Kế toán) ---
   if (has(/tien|doanh thu|doanh so/) || (has(/ban tom|thu tom|thu hoach/) && has(/tong|bao nhieu|tien/))) {
@@ -809,6 +860,11 @@ function chatAnswer(q){
   // --- câu hỏi theo ao ---
   const cy = activeCycle(p), lc = cy || Object.values(S.cycles).filter(c => c.pond === p).sort((a, b) => (b.endDate || "").localeCompare(a.endDate || ""))[0];
   const head = `<b>Ao ${p}</b>${cy ? "" : ` <span class="mut">(đang trống${lc && lc.endDate ? `, vụ trước kết thúc ${vnDate(lc.endDate)}` : ""})</span>`}<br>`;
+  if (has(/ty le song|tle song|tl song|song bao nhieu|survival|\bfcr\b|chi phi|loi lo|lai lo|loi nhuan|hieu qua/)) {
+    const cy2 = (has(/vu truoc/) ? lastDoneCycle(p) : null) || lc;
+    if (!cy2) return head + "Ao chưa có vụ nuôi nào trên web.";
+    return pondReport(p, cy2, { surv:has(/song|survival/), fcr:has(/\bfcr\b/), cost:has(/chi phi|loi|lai lo|hieu qua/) });
+  }
   if (has(/xu ly|thuoc|vi sinh|khoang|hoa chat/)) {
     const l = d ? qcLog(p, d) : qcLastLog(p, x => (x.treats || []).length);
     if (!l) return head + (d ? `Ngày ${vnDate(d)} chưa có số liệu.` : "Chưa có lần xử lý nào.");
@@ -905,7 +961,7 @@ const TRANSFER_LOSS = 0.05; // hao hụt do san tôm qua ao khác (trừ thêm v
 function cycleStats(cy){
   const logs = Object.values(S.logs).filter(l => l.pond === cy.pond && l.date >= cStart(cy) && (!cy.endDate || l.date <= cy.endDate));
   // Chỉ tính tổng khi đã tải xong nhật ký từ máy chủ và đủ từ đầu vụ (tránh hiện số thiếu lúc đang tải)
-  const feedOk = S.logsReady && logsFrom && logsFrom <= cStart(cy);
+  const feedOk = S.logsReady && ((logsFrom && logsFrom <= cStart(cy)) || (S.oldLoaded && S.oldLoaded[cy.pond] === true));
   const feedCum = feedOk ? logs.reduce((a, l) => a + (l.feedTotal || 0), 0) : null;
   const ab = logs.filter(l => l.water && l.water.abw != null).sort((a, b) => a.date.localeCompare(b.date));
   const a1 = ab.at(-1), a0 = ab.at(-2);
