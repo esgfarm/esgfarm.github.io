@@ -631,7 +631,7 @@ let moveFinBusy = false;
 async function syncMoveFin(){
   if (moveFinBusy || !can.fin() || !S.movesReady || !S.finReady) return;
   const have = new Set(S.fin.map(f => f.id));
-  const ins = S.moves.filter(m => m.type === "in" && m.qty > 0).sort((a, b) => a.date.localeCompare(b.date));
+  const ins = S.moves.filter(m => m.type === "in" && m.qty > 0 && !m.dup).sort((a, b) => a.date.localeCompare(b.date));
   const lastP = {}, todo = [];
   ins.forEach(m => {
     const p = m.price || lastP[m.item] || (S.items[m.item] && S.items[m.item].price) || null;
