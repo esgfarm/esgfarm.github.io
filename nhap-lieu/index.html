@@ -807,7 +807,10 @@ function pondReport(p, cy, want){
         + (c.own ? qcRow("Chi riêng ao khác", money(c.own)) : "") + qcRow("Điện", c.power ? money(Math.round(c.power)) : "chưa có số liệu") + qcRow("Lương (ước 300 tr/tháng)", money(Math.round(c.salary)))
         + (c.shared ? qcRow("Chi phí chung khác (khí clo…)", money(Math.round(c.shared))) : "")
         + qcRow("<b>Tổng chi</b>", `<b>${money(Math.round(c.total))}</b>`) + (st.hKg ? qcRow("Giá thành / kg tôm", money(Math.round(c.total / st.hKg))) : "")
-        + qcRow("Tiền bán tôm", money(c.rev)) + (ended || c.rev ? qcRow("<b>Lời / lỗ</b>", `<b class="${c.rev - c.total < 0 ? "bad" : "ok"}">${money(Math.round(c.rev - c.total))}</b>`) : "")
+        + qcRow("Tiền bán tôm" + (ended ? "" : " (đã thu)"), money(c.rev))
+        + (ended ? qcRow("<b>Lời / lỗ</b>", `<b class="${c.rev - c.total < 0 ? "bad" : "ok"}">${money(Math.round(c.rev - c.total))}</b>`)
+          : st.val ? qcRow("Tôm còn trong ao (ước)", money(Math.round((st.val.lo + st.val.hi) / 2))) + qcRow("<b>Lời / lỗ tạm tính</b>", `<b class="${c.rev + (st.val.lo + st.val.hi) / 2 - c.total < 0 ? "bad" : "ok"}">${money(Math.round(c.rev + (st.val.lo + st.val.hi) / 2 - c.total))}</b>`)
+          : `<div class="small mut">Ao đang nuôi, chưa đủ số cân / giá để ước giá trị tôm còn trong ao nên chưa tính lời/lỗ.</div>`)
         + `<div class="small mut">Thức ăn, thuốc tính theo giá nhập gần nhất.${c.noPrice.length ? " Chưa có giá: " + esc(c.noPrice.join(", ")) + "." : ""}${c.power ? "" : " Chưa có tiền điện trên web."} Điện, lương, chi phí chung chia đều cho các ao đang nuôi theo ngày.${recv ? " Tiền tôm nhận san = kg san × giá theo size ngày san" + (c.recvNoPrice ? " (có đợt chưa tra được giá)" : "") + "." : ""} Chưa có: vệ sinh ao, công nhật.</div>`;
     }
   }
