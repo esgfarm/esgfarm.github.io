@@ -730,7 +730,7 @@ function chatDraw(){
   b.scrollTop = b.scrollHeight;
   const p = CHAT.lastPond;
   const chips = p ? [`${p}`, `${p} hôm qua ăn`, `${p} tổng ăn`, `${p} môi trường`, `${p} xét nghiệm`, `${p} cân tôm`, `${p} hao`]
-                  : ["Ao chưa nhập hôm qua", "Tổng ăn hôm qua", "Tồn kho", "Ao dương tính", "Thu hoạch gần đây", "Giúp"];
+                  : ["Ao chưa nhập hôm qua", "Tổng ăn hôm qua", "Tồn kho", "Ao dương tính", "Thu hoạch gần đây", ...(can.fin() ? ["Tổng tiền bán tôm"] : []), "Giúp"];
   $("#qcchips").innerHTML = chips.map(c => `<button data-qcask="${esc(c)}">${esc(c)}</button>`).join("");
 }
 function chatAsk(q){
@@ -760,7 +760,19 @@ function chatAnswer(q){
   if (has(/^(giup|help|\?|huong dan)/) || t === "giup") return `Có thể hỏi:<ul>
     <li><b>Tên ao</b> (vd “D4”): tóm tắt ao</li><li>“D4 hôm qua ăn bao nhiêu”, “D4 ăn 10/12”</li><li>“D4 tổng ăn” / “FCR D4”</li>
     <li>“D4 xử lý hôm qua”, “D4 môi trường”, “D4 cân tôm”, “D4 hao”, “D4 xét nghiệm”, “D4 thu hoạch”</li>
-    <li>“Ao chưa nhập hôm qua”, “Tổng ăn hôm qua”, “Tồn kho”, “Tồn kho No.4”, “Ao dương tính”, “Thu hoạch gần đây”</li></ul>`;
+    <li>“Ao chưa nhập hôm qua”, “Tổng ăn hôm qua”, “Tồn kho”, “Tồn kho No.4”, “Ao dương tính”, “Thu hoạch gần đây”</li>${can.fin() ? "<li>“Tổng tiền bán tôm”, “Tiền bán tôm tháng 12”, “Tiền bán tôm B3”</li>" : ""}</ul>`;
+  // --- tiền bán tôm (chỉ Quản lý / Kế toán) ---
+  if (has(/tien|doanh thu|doanh so/) || (has(/ban tom|thu tom|thu hoach/) && has(/tong|bao nhieu|tien/))) {
+    if (!can.fin()) return "Phần tiền bán tôm chỉ Quản lý / Kế toán xem được.";
+    const mm = t.match(/thang\s*(\d{1,2})/), mon = has(/thang nay/) ? today().slice(0, 7) : mm ? `${today().slice(0, 4)}-${mm[1].padStart(2, "0")}` : null;
+    const rows = S.fin.filter(f => f.type === "thu" && f.cat === "Bán tôm" && (!p || f.pond === p) && (!mon || (f.date || "").startsWith(mon)));
+    if (!rows.length) return `Chưa có khoản thu bán tôm${p ? " ao " + p : ""}${mon ? " tháng " + mon.slice(5) + "/" + mon.slice(0, 4) : ""}.`;
+    const tot = rows.reduce((a, f) => a + (f.amount || 0), 0), kg = rows.reduce((a, f) => { const h = S.harv.find(x => "harv_" + x.id === f.id); return a + (h ? h.kg || 0 : 0); }, 0);
+    const by = {}; rows.forEach(f => { const k = p ? (f.date || "").slice(0, 10) : (f.date || "").slice(0, 7); by[k] = (by[k] || 0) + (f.amount || 0); });
+    return `Tổng tiền bán tôm${p ? " ao <b>" + p + "</b>" : ""}${mon ? " tháng " + mon.slice(5) + "/" + mon.slice(0, 4) : ""}: <b>${money(tot)}</b>${kg ? ` <span class="mut">(${fmt(Math.round(kg * 10) / 10)} kg)</span>` : ""}`
+      + Object.entries(by).sort().map(([k, v]) => qcRow(p ? vnDate(k) : "Tháng " + k.slice(5) + "/" + k.slice(0, 4), money(v))).join("")
+      + (!p ? `<span class="small mut">Hỏi thêm: “tiền bán tôm tháng 12”, “tiền bán tôm B3”.</span>` : "");
+  }
   // --- câu hỏi cả farm ---
   if (!p && has(/chua nhap|thieu|chua cap nhat/)) {
     const dd = d || addDays(today(), -1);
