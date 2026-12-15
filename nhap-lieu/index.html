@@ -1898,8 +1898,38 @@ function vXn(){
   <div class="f2" style="max-width:220px"><div><label>Xem ao</label><select id="xfilter"><option value="all">Tất cả ao</option>${POND_IDS.map(p => `<option ${pf===p?"selected":""}>${p}</option>`).join("")}</select></div></div>
   <h3>Kết quả (${list.length})</h3>
   ${list.length ? `<div class="tw"><table><tr><th>Ngày</th><th>Ao</th><th>Loại</th><th>Mẫu</th><th>Kết quả</th><th>Ghi chú</th><th>Người nhập</th><th></th></tr>
-  ${list.map(t => `<tr><td>${vnDate(t.date)}</td><td><b>${esc(t.pond)}</b></td><td>${t.type==="pcr"?"PCR":"Vibrio"}</td><td class="small">${esc(t.sample||"")}</td><td>${testResult(t)}</td><td class="small">${esc([t.code ? "Phiếu " + t.code : "", t.note].filter(Boolean).join(" · "))}</td><td class="small mut">${esc(userName(t.by))}</td><td><button class="btn s d" data-xdel="${t.id}">Xoá</button></td></tr>`).join("")}</table></div>` : `<p class="mut">Chưa có kết quả.</p>`}`;
+  ${list.map(t => `<tr><td>${vnDate(t.date)}</td><td><b>${esc(t.pond)}</b></td><td>${t.type==="pcr"?"PCR":"Vibrio"}</td><td class="small">${esc(t.sample||"")}</td><td>${testResult(t)}</td><td class="small">${esc([t.code ? "Phiếu " + t.code : "", t.note].filter(Boolean).join(" · "))}</td><td class="small mut">${esc(userName(t.by))}</td><td style="white-space:nowrap"><button class="btn s" data-xedit="${t.id}">Sửa</button> <button class="btn s d" data-xdel="${t.id}">Xoá</button></td></tr>${UI.xEdit === t.id ? xEditRow(t) : ""}`).join("")}</table></div>` : `<p class="mut">Chưa có kết quả.</p>`}`;
 }
+// Sửa 1 kết quả xét nghiệm (số phiếu, ngày, kết quả, Ct / mật độ Vibrio, ghi chú)
+function xEditRow(t){
+  const inp = (id, v, ph, w) => `<input id="${id}" value="${esc(v ?? "")}" placeholder="${ph}" style="width:${w || 110}px">`;
+  return `<tr class="xedit"><td colspan="8"><div class="f2" style="align-items:end">
+    <div><label>Ngày</label><input type="date" id="xe_date" value="${esc(t.date)}"></div>
+    <div><label>Số phiếu</label>${inp("xe_code", t.code, "VD: 260588-1", 140)}</div>
+    ${t.type === "pcr" ? `<div><label>Kết quả ${esc(t.target || "")}</label><select id="xe_res">${Object.entries(PCR_RES).map(([k, n]) => `<option value="${k}" ${t.result === k ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+    <div><label>Ct</label>${inp("xe_ct", t.ct, "để trống nếu không có", 120)}</div>`
+    : `<div><label>Vàng</label>${inp("xe_y", t.yellow, "CFU/ml", 90)}</div><div><label>Xanh</label>${inp("xe_g", t.green, "CFU/ml", 90)}</div><div><label>Tổng</label>${inp("xe_t", t.total, "CFU/ml", 90)}</div>`}
+    <div style="grid-column:1/-1"><label>Ghi chú</label>${inp("xe_note", t.note, "", 400)}</div></div>
+    <div class="acts"><button class="btn p" data-xesave="${t.id}">Lưu sửa</button><button class="btn" data-xecancel>Huỷ</button></div></td></tr>`;
+}
+document.addEventListener("click", async e => {
+  const ed = e.target.closest("[data-xedit]"); if (ed) { UI.xEdit = UI.xEdit === ed.dataset.xedit ? null : ed.dataset.xedit; rerender(); return; }
+  if (e.target.closest("[data-xecancel]")) { UI.xEdit = null; rerender(); return; }
+  const sv = e.target.closest("[data-xesave]"); if (!sv) return;
+  const t = S.tests.find(x => x.id === sv.dataset.xesave); if (!t) return;
+  const d = $("#xe_date").value; if (!d) return toast("Chưa chọn ngày.");
+  const upd = { date:d, code:$("#xe_code").value.trim() || null, note:$("#xe_note").value.trim() };
+  if (t.type === "pcr") {
+    const ctr = $("#xe_ct").value.trim().replace(",", "."), ct = ctr ? Number(ctr) : null;
+    if (ctr && isNaN(ct)) return toast("Ct không hợp lệ.");
+    upd.result = $("#xe_res").value; upd.ct = ct;
+  } else {
+    for (const [k, id] of [["yellow","xe_y"],["green","xe_g"],["total","xe_t"]]) { const r = $("#" + id).value.trim().replace(/\./g, ""); const n = r ? Number(r) : null; if (r && isNaN(n)) return toast("Mật độ Vibrio không hợp lệ."); upd[k] = n; }
+  }
+  sv.disabled = true;
+  try { await updateDoc(doc(db,"tests",t.id), upd); UI.xEdit = null; toast("Đã sửa kết quả ao " + t.pond + "."); rerender(); }
+  catch (er) { console.error(er); toast(er.code === "permission-denied" ? "Chỉ Quản lý / Kỹ thuật được sửa xét nghiệm." : "Không lưu được, kiểm tra mạng rồi thử lại."); sv.disabled = false; }
+});
 const xnDirty = () => [...document.querySelectorAll(".xnt select,.xnt input")].some(x => x.value.trim());
 document.addEventListener("input", e => {
   if (!e.target.closest(".xnt")) return;
