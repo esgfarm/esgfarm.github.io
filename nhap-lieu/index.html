@@ -759,11 +759,13 @@ function qcLastLog(p, pred){ return Object.values(S.logs).filter(l => l.pond ===
 function cycleDays(c){ const a = cStart(c), b = c.endDate || today(); return a && b >= a ? daysBetween(a, b) + 1 : 0; }
 function pondCost(cy){
   const end = cy.endDate || today(), logs = Object.values(S.logs).filter(l => l.pond === cy.pond && l.date >= cStart(cy) && l.date <= end);
-  let feed = 0, trt = 0; const noPrice = new Set();
+  let feed = 0, trt = 0, carryKg = 0; const noPrice = new Set();
   logs.forEach(l => {
-    (l.feeds || []).forEach(f => { const pr = S.items[f.item] && S.items[f.item].price; if (pr) feed += (f.kg || 0) * pr; else if (f.kg) noPrice.add(itemName(f.item)); });
-    (l.treats || []).forEach(t => { const pr = S.items[t.item] && S.items[t.item].price; if (pr) trt += (t.qty || 0) * pr; else if (t.qty) noPrice.add(itemName(t.item)); });
+    (l.feeds || []).forEach(f => { carryKg += f.kg || 0; const pr = S.items[f.item] && S.items[f.item].price; if (pr) feed += (f.kg || 0) * pr; else if (f.kg) noPrice.add(itemName(f.item)); });
+    (l.treats || []).forEach(t => { if (S.items[t.item] && S.items[t.item].group === "khoang") carryKg += t.qty || 0; const pr = S.items[t.item] && S.items[t.item].price; if (pr) trt += (t.qty || 0) * pr; else if (t.qty) noPrice.add(itemName(t.item)); });
   });
+  // Công nhật vác thức ăn + khoáng: CARRY_PER_KG đ/kg; vệ sinh ao: POND_CLEAN đ / lần (mỗi vụ 1 lần)
+  const carry = carryKg * CARRY_PER_KG, clean = POND_CLEAN;
   const inCy = f => (f.date || "") >= addDays(cStart(cy), -5) && (f.date || "") <= end;
   const seed = S.fin.filter(f => f.type === "chi" && f.cat === "Con giống" && (f.id === "old_seed_" + cy.id || (f.pond === cy.pond && inCy(f)))).reduce((a, f) => a + (f.amount || 0), 0);
   const own = S.fin.filter(f => f.type === "chi" && f.pond === cy.pond && f.cat !== "Con giống" && inCy(f)).reduce((a, f) => a + (f.amount || 0), 0);
@@ -785,7 +787,7 @@ function pondCost(cy){
   if (cy.fromPond || cy.fromCycle || cy.startDate) S.harv.filter(h => h.type === "san" && h.toPond === cy.pond && h.date >= addDays(myStart, -1) && h.date <= addDays(myStart, 1)).forEach(h => {
     const pr = h.price || priceForSize(hSize(h) ? Math.round(hSize(h)) : null, h.date); if (pr) recvCost += (h.kg || 0) * pr; else recvNoPrice = true; });
   const rev = S.fin.filter(f => f.type === "thu" && f.cat === "Bán tôm" && f.pond === cy.pond && inCy(f)).reduce((a, f) => a + (f.amount || 0), 0);
-  return { feed, trt, seed, own, shared, power, salary, recvCost, recvNoPrice, rev, total: feed + trt + seed + own + shared + power + salary + recvCost, noPrice:[...noPrice] };
+  return { feed, trt, seed, own, shared, power, salary, recvCost, recvNoPrice, rev, carry, carryKg, clean, total: feed + trt + seed + own + shared + power + salary + recvCost + carry + clean, noPrice:[...noPrice] };
 }
 function pondReport(p, cy, want){
   const all = !want.surv && !want.fcr && !want.cost, st = cycleStats(cy), ended = cy.status === "done" || !!cy.endDate;
@@ -806,12 +808,13 @@ function pondReport(p, cy, want){
         + (recv ? qcRow("Tiền tôm nhận san", c.recvCost ? money(Math.round(c.recvCost)) : "chưa có giá") : "")
         + (c.own ? qcRow("Chi riêng ao khác", money(c.own)) : "") + qcRow("Điện", c.power ? money(Math.round(c.power)) : "chưa có số liệu") + qcRow("Lương (ước 300 tr/tháng)", money(Math.round(c.salary)))
         + (c.shared ? qcRow("Chi phí chung khác (khí clo…)", money(Math.round(c.shared))) : "")
+        + qcRow("Vệ sinh ao", money(c.clean)) + qcRow(`Công vác thức ăn, khoáng (${fmt(Math.round(c.carryKg / 100) / 10)} tấn)`, money(Math.round(c.carry)))
         + qcRow("<b>Tổng chi</b>", `<b>${money(Math.round(c.total))}</b>`) + (st.hKg ? qcRow("Giá thành / kg tôm", money(Math.round(c.total / st.hKg))) : "")
         + qcRow("Tiền bán tôm" + (ended ? "" : " (đã thu)"), money(c.rev))
         + (ended ? qcRow("<b>Lời / lỗ</b>", `<b class="${c.rev - c.total < 0 ? "bad" : "ok"}">${money(Math.round(c.rev - c.total))}</b>`)
           : st.val ? qcRow("Tôm còn trong ao (ước)", money(Math.round((st.val.lo + st.val.hi) / 2))) + qcRow("<b>Lời / lỗ tạm tính</b>", `<b class="${c.rev + (st.val.lo + st.val.hi) / 2 - c.total < 0 ? "bad" : "ok"}">${money(Math.round(c.rev + (st.val.lo + st.val.hi) / 2 - c.total))}</b>`)
           : `<div class="small mut">Ao đang nuôi, chưa đủ số cân / giá để ước giá trị tôm còn trong ao nên chưa tính lời/lỗ.</div>`)
-        + `<div class="small mut">Thức ăn, thuốc tính theo giá nhập gần nhất.${c.noPrice.length ? " Chưa có giá: " + esc(c.noPrice.join(", ")) + "." : ""}${c.power ? "" : " Chưa có tiền điện trên web."} Điện, lương, chi phí chung chia đều cho các ao đang nuôi theo ngày.${recv ? " Tiền tôm nhận san = kg san × giá theo size ngày san" + (c.recvNoPrice ? " (có đợt chưa tra được giá)" : "") + "." : ""} Chưa có: vệ sinh ao, công nhật.</div>`;
+        + `<div class="small mut">Thức ăn, thuốc tính theo giá nhập gần nhất.${c.noPrice.length ? " Chưa có giá: " + esc(c.noPrice.join(", ")) + "." : ""}${c.power ? "" : " Chưa có tiền điện trên web."} Điện, lương, chi phí chung chia đều cho các ao đang nuôi theo ngày.${recv ? " Tiền tôm nhận san = kg san × giá theo size ngày san" + (c.recvNoPrice ? " (có đợt chưa tra được giá)" : "") + "." : ""} Vệ sinh ao 2,5 tr/vụ; vác thức ăn, khoáng 500.000 đ/tấn.</div>`;
     }
   }
   return out;
@@ -970,6 +973,7 @@ const cStart = c => c.startDate || c.stockDate; // vụ nhận tôm san: tính s
 function cycleOn(c, d){ return cStart(c) <= d && (!c.endDate || c.endDate > d); }
 // Ước tính theo vụ, cùng cách tính với app cũ: tỷ lệ sống ước tính 80–90%
 const SURV_LO = 0.8, SURV_HI = 0.9;
+const POND_CLEAN = 2500000, CARRY_PER_KG = 500; // vệ sinh ao 2,5 tr/lần/ao; vác thức ăn, khoáng 500.000 đ/tấn (anh Hùng báo)
 const SALARY_MONTH = 300000000; // lương nhân viên trung bình / tháng (anh Hùng báo), chia đều các ao đang nuôi theo ngày
 const TRANSFER_LOSS = 0.05; // hao hụt do san tôm qua ao khác (trừ thêm vào số con nhận)
 function cycleStats(cy){
