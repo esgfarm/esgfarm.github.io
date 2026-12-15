@@ -767,17 +767,25 @@ function pondCost(cy){
   const inCy = f => (f.date || "") >= addDays(cStart(cy), -5) && (f.date || "") <= end;
   const seed = S.fin.filter(f => f.type === "chi" && f.cat === "Con giống" && (f.id === "old_seed_" + cy.id || (f.pond === cy.pond && inCy(f)))).reduce((a, f) => a + (f.amount || 0), 0);
   const own = S.fin.filter(f => f.type === "chi" && f.pond === cy.pond && f.cat !== "Con giống" && inCy(f)).reduce((a, f) => a + (f.amount || 0), 0);
-  // Điện, lương, nhiên liệu ghi chung: chia đều cho các ao đang nuôi theo số ngày nuôi trong tháng
-  let shared = 0; const cats = ["Điện", "Lương", "Nhiên liệu"];
-  const months = {}; S.fin.filter(f => f.type === "chi" && !f.pond && cats.includes(f.cat)).forEach(f => { const m = (f.date || "").slice(0, 7); months[m] = (months[m] || 0) + (f.amount || 0); });
-  Object.entries(months).forEach(([m, amt]) => {
-    const m0 = m + "-01", m1 = addDays(addDays(m0, 32).slice(0, 7) + "-01", -1);
-    const ov = c => { const a = cStart(c) > m0 ? cStart(c) : m0, b = (c.endDate || today()) < m1 ? (c.endDate || today()) : m1; return b >= a ? daysBetween(a, b) + 1 : 0; };
-    const tot = Object.values(S.cycles).reduce((a, c) => a + ov(c), 0), mine = ov(cy);
-    if (tot && mine) shared += amt * mine / tot;
-  });
+  // Chi phí chung (điện, khí clo, nhiên liệu… không ghi riêng ao) + lương: chia đều cho các ao đang nuôi theo từng ngày
+  const allCy = Object.values(S.cycles).filter(c => cStart(c));
+  const nActive = {}, act = d => nActive[d] ??= allCy.filter(c => cStart(c) <= d && (c.endDate || today()) >= d).length;
+  const myStart = cStart(cy);
+  const alloc = (amt, from, to) => { const nd = daysBetween(from, to) + 1; if (nd <= 0) return 0; let x = 0;
+    const a = from > myStart ? from : myStart, b = to < end ? to : end;
+    for (let d = a; d <= b; d = addDays(d, 1)) { const n = act(d); if (n) x += amt / nd / n; } return x; };
+  let shared = 0, power = 0, salary = 0;
+  S.fin.filter(f => f.type === "chi" && !f.pond && f.cat !== "Thức ăn" && f.cat !== "Con giống" && !f.moveId && !/^(mv_|old_in_|old_seed_)/.test(f.id)).forEach(f => {
+    const m0 = (f.date || "").slice(0, 7) + "-01", from = f.from || m0, to = f.to || addDays(addDays(m0, 32).slice(0, 7) + "-01", -1);
+    if (to < myStart || from > end) return; const v = alloc(f.amount || 0, from, to); if (f.cat === "Điện") power += v; else shared += v; });
+  // Lương nhân viên: khoảng SALARY_MONTH / tháng (ước tính), chia theo ngày
+  for (let d = myStart; d <= end; d = addDays(d, 1)) { const n = act(d); if (n) { const dim = Number(addDays(addDays(d.slice(0, 7) + "-01", 32).slice(0, 7) + "-01", -1).slice(8)); salary += SALARY_MONTH / dim / n; } }
+  // Ao nhận tôm san: tiền tôm nhận = kg san qua × giá theo size ngày san (bảng giá tôm)
+  let recvCost = 0, recvNoPrice = false;
+  if (cy.fromPond || cy.fromCycle || cy.startDate) S.harv.filter(h => h.type === "san" && h.toPond === cy.pond && h.date >= addDays(myStart, -1) && h.date <= addDays(myStart, 1)).forEach(h => {
+    const pr = h.price || priceForSize(hSize(h) ? Math.round(hSize(h)) : null, h.date); if (pr) recvCost += (h.kg || 0) * pr; else recvNoPrice = true; });
   const rev = S.fin.filter(f => f.type === "thu" && f.cat === "Bán tôm" && f.pond === cy.pond && inCy(f)).reduce((a, f) => a + (f.amount || 0), 0);
-  return { feed, trt, seed, own, shared, rev, total: feed + trt + seed + own + shared, noPrice:[...noPrice], sharedMonths:Object.keys(months) };
+  return { feed, trt, seed, own, shared, power, salary, recvCost, recvNoPrice, rev, total: feed + trt + seed + own + shared + power + salary + recvCost, noPrice:[...noPrice] };
 }
 function pondReport(p, cy, want){
   const all = !want.surv && !want.fcr && !want.cost, st = cycleStats(cy), ended = cy.status === "done" || !!cy.endDate;
@@ -795,10 +803,12 @@ function pondReport(p, cy, want){
     else {
       const c = pondCost(cy);
       out += `<div style="margin-top:6px"><b>Chi phí vụ</b></div>` + qcRow("Thức ăn", money(Math.round(c.feed))) + qcRow("Vi sinh, khoáng, thuốc", money(Math.round(c.trt))) + qcRow("Con giống", c.seed ? money(c.seed) : (recv ? "– (nhận san)" : "–"))
-        + (c.own ? qcRow("Chi riêng ao khác", money(c.own)) : "") + qcRow("Điện, lương (chia theo ngày nuôi)", c.shared ? money(Math.round(c.shared)) : "chưa có số liệu")
+        + (recv ? qcRow("Tiền tôm nhận san", c.recvCost ? money(Math.round(c.recvCost)) : "chưa có giá") : "")
+        + (c.own ? qcRow("Chi riêng ao khác", money(c.own)) : "") + qcRow("Điện", c.power ? money(Math.round(c.power)) : "chưa có số liệu") + qcRow("Lương (ước 300 tr/tháng)", money(Math.round(c.salary)))
+        + (c.shared ? qcRow("Chi phí chung khác (khí clo…)", money(Math.round(c.shared))) : "")
         + qcRow("<b>Tổng chi</b>", `<b>${money(Math.round(c.total))}</b>`) + (st.hKg ? qcRow("Giá thành / kg tôm", money(Math.round(c.total / st.hKg))) : "")
         + qcRow("Tiền bán tôm", money(c.rev)) + (ended || c.rev ? qcRow("<b>Lời / lỗ</b>", `<b class="${c.rev - c.total < 0 ? "bad" : "ok"}">${money(Math.round(c.rev - c.total))}</b>`) : "")
-        + `<div class="small mut">Thức ăn, thuốc tính theo giá nhập gần nhất.${c.noPrice.length ? " Chưa có giá: " + esc(c.noPrice.join(", ")) + "." : ""}${c.shared ? "" : " Chưa nhập tiền điện, lương lên web nên chưa tính."}${recv ? " Chưa tính tiền tôm nhận san." : ""}</div>`;
+        + `<div class="small mut">Thức ăn, thuốc tính theo giá nhập gần nhất.${c.noPrice.length ? " Chưa có giá: " + esc(c.noPrice.join(", ")) + "." : ""}${c.power ? "" : " Chưa có tiền điện trên web."} Điện, lương, chi phí chung chia đều cho các ao đang nuôi theo ngày.${recv ? " Tiền tôm nhận san = kg san × giá theo size ngày san" + (c.recvNoPrice ? " (có đợt chưa tra được giá)" : "") + "." : ""} Chưa có: vệ sinh ao, công nhật.</div>`;
     }
   }
   return out;
@@ -957,6 +967,7 @@ const cStart = c => c.startDate || c.stockDate; // vụ nhận tôm san: tính s
 function cycleOn(c, d){ return cStart(c) <= d && (!c.endDate || c.endDate > d); }
 // Ước tính theo vụ, cùng cách tính với app cũ: tỷ lệ sống ước tính 80–90%
 const SURV_LO = 0.8, SURV_HI = 0.9;
+const SALARY_MONTH = 300000000; // lương nhân viên trung bình / tháng (anh Hùng báo), chia đều các ao đang nuôi theo ngày
 const TRANSFER_LOSS = 0.05; // hao hụt do san tôm qua ao khác (trừ thêm vào số con nhận)
 function cycleStats(cy){
   const logs = Object.values(S.logs).filter(l => l.pond === cy.pond && l.date >= cStart(cy) && (!cy.endDate || l.date <= cy.endDate));
@@ -2098,8 +2109,10 @@ const DEFAULT_SIZES = [20, 30, 40, 50, 60, 70, 80, 90, 100, 120, 150, 200, 250, 
 const latestPrice = () => S.prices.slice().sort((a, b) => b.date.localeCompare(a.date) || ms0(b.at) - ms0(a.at))[0] || null;
 const ms0 = x => x && x.toMillis ? x.toMillis() : 0;
 // Giá theo size (con/kg) của bảng giá mới nhất; nằm giữa 2 size thì nội suy; ngoài khoảng bảng giá thì không có giá
-function priceForSize(sz){
-  const P = latestPrice(); if (!P || !sz) return null;
+// Bảng giá áp dụng cho 1 ngày: bảng mới nhất có ngày <= ngày đó (không có thì lấy bảng sớm nhất)
+const priceAt = d => { const L = S.prices.slice().sort((a, b) => a.date.localeCompare(b.date)); return L.filter(x => x.date <= d).at(-1) || L[0] || null; };
+function priceForSize(sz, d){
+  const P = d ? priceAt(d) : latestPrice(); if (!P || !sz) return null;
   const r = (P.rows || []).filter(x => x.price > 0).sort((a, b) => a.size - b.size);
   if (!r.length || sz < r[0].size || sz > r.at(-1).size) return null;
   for (let i = 0; i < r.length; i++) { if (r[i].size === sz) return r[i].price;
