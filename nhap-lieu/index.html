@@ -463,8 +463,8 @@ const today = () => new Date().toLocaleDateString("sv");
 const addDays = (d, n) => { const x = new Date(d + "T00:00:00"); x.setDate(x.getDate() + n); return x.toLocaleDateString("sv"); };
 const vnDate = d => d ? d.split("-").reverse().join("/") : "–";
 const daysBetween = (a, b) => Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 86400000);
-const POND_IDS = ["A","B","C","D"].flatMap(z => [1,2,3,4,5,6].map(i => z + i));
-const defaultArea = p => p === "D6" ? 1520 : /^[AB]/.test(p) ? 2025 : 1600;
+const POND_IDS = ["A","B","C","D"].flatMap(z => [1,2,3,4,5,6].map(i => z + i)).concat([1,2,3,4,5,6,7,8].map(i => "G" + i));
+const defaultArea = p => /^G/.test(p) ? null : p === "D6" ? 1520 : /^[AB]/.test(p) ? 2025 : 1600;
 function toast(m){ const t=$("#toast"); t.textContent=m; t.hidden=false; clearTimeout(toast.t); toast.t=setTimeout(()=>t.hidden=true,3200); }
 
 /* ===== Trạng thái ===== */
@@ -1586,7 +1586,7 @@ function vAo(){
   </div>
   <div class="af-row">
     <label class="af-q"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input data-af="q" placeholder="Tìm mã ao…" value="${esc(F.q)}"></label>
-    ${sel("zone", [["", "Tất cả khu vực"], ...["A","B","C","D"].filter(z => mine.some(p => p[0] === z)).map(z => [z, "Khu " + z])])}
+    ${sel("zone", [["", "Tất cả khu vực"], ...["A","B","C","D","G"].filter(z => mine.some(p => p[0] === z)).map(z => [z, "Khu " + z])])}
     ${owners.length > 1 ? sel("owner", [["", "Tất cả nhân viên"], ...owners.map(o => [o, userName(o)])], "user") : ""}
     ${sel("st", [["", "Tất cả trạng thái"], ["ok", "Đúng tiến độ"], ["todo", "Chưa cập nhật"], ["late", "Quá hạn"], ["alert", "Có cảnh báo"], ["empty", "Ao trống"]])}
     ${sel("sort", [["id", "Sắp xếp: Mã ao"], ["doc", "Sắp xếp: DOC"], ["st", "Sắp xếp: Trạng thái"]])}
