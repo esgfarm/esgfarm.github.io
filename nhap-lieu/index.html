@@ -1827,7 +1827,9 @@ function vVu(){
   const sp = UI.startPond;
   const hv = S.harv.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,20);
   const active = POND_IDS.filter(p => activeCycle(p));
+  const missP = Object.keys(S.ponds).length ? POND_IDS.filter(x => !S.ponds[x]) : [];
   return `<h2>Vụ nuôi & phân công ao</h2>
+  ${missP.length ? `<div class="banner">Có ${missP.length} ao mới chưa có hồ sơ trên web (${missP.join(", ")}). <button class="btn s p" data-add-ponds>Tạo hồ sơ ${missP.length} ao này</button> <span class="small mut">Chỉ tạo ao còn thiếu, không ảnh hưởng các ao đang nuôi.</span></div>` : ""}
   ${!Object.keys(S.ponds).length ? `<div class="banner">Chưa có danh sách ao.</div>` : ""}
   ${sp ? `<div class="panel"><h3 style="margin-top:0">Bắt đầu vụ mới – Ao ${esc(sp)}</h3>
     <div class="f2"><div><label>Nguồn tôm</label><select id="csrc"><option value="">Thả giống mới</option>${active.filter(x => x !== sp).map(x => `<option value="${x}">Nhận tôm san từ ao ${x} (thả ${shortDate(activeCycle(x).stockDate)})</option>`).join("")}</select></div>
@@ -2561,6 +2563,12 @@ document.addEventListener("click", async e => {
   if (lk) { const em = lk.dataset.ulock, u = S.users[em]; const lock = u.active !== false;
     if (lock && !confirm(`Khoá tài khoản ${u.name||em}? Người này sẽ không nhập được nữa.`)) return;
     try { await updateDoc(doc(db,"users",em), { active:!lock }); toast(lock ? "Đã khoá." : "Đã mở khoá."); } catch (er) { toast("Không lưu được."); } return; }
+  if (e.target.closest("[data-add-ponds]")) {
+    const miss = POND_IDS.filter(p => !S.ponds[p]); if (!miss.length) return;
+    const b = writeBatch(db); miss.forEach(p => b.set(doc(db,"ponds",p), { zone:p[0], area:defaultArea(p), owner:null, cycleId:null }));
+    try { await b.commit(); toast("Đã tạo hồ sơ " + miss.length + " ao: " + miss.join(", ")); } catch (er) { console.error(er); toast("Không tạo được hồ sơ ao."); }
+    return;
+  }
   if (e.target.closest("[data-seed-ponds]")) {
     const b = writeBatch(db); POND_IDS.forEach(p => b.set(doc(db,"ponds",p), { zone:p[0], area:defaultArea(p), owner:null, cycleId:null }, { merge:true }));
     try { await b.commit(); toast("Đã tạo 24 ao."); } catch (er) { console.error(er); toast("Không tạo được."); } return;
